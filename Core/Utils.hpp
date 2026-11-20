@@ -1,6 +1,7 @@
 /**
 * @file
-* Contains utility classes and generic helper functions and macros. It must always be independent of other files in the framework.
+* @brief Contains utility classes and generic helper functions and macros. It must always be independent of other files in the framework.
+* Also backports a small portion of the std namespace.
 */
 
 #pragma once
@@ -11,8 +12,13 @@
 #include <functional>
 #include <type_traits>
 #include <cstdio>
+#include <memory>		// pointer_traits
+#include <bit>			// byteswap
 
 
+
+/// @todo Will be used as the default UART transmit timeout in different modules.
+#define STM32T_UART_TX_TIMEOUT		1000
 
 #define PRAGMA(x)	_Pragma(#x)
 #define NO_WARN(warning, ...) \
@@ -25,15 +31,54 @@ PRAGMA(GCC diagnostic pop)
 #define WCPP20EXT(...)				NO_WARN("-Wc++20-extensions", __VA_ARGS__)
 #else
 #define WCPP20EXT(warning, ...)		__VA_ARGS__
-#warning "Using WCPP20EXT in unnecessary!"
+#warning "Using WCPP20EXT might not be necessary."
 #endif	// __cplusplus < 202002L
 
 #if __cplusplus < 202302L
 #define WCPP23EXT(...)				NO_WARN("-Wc++23-extensions", __VA_ARGS__)
 #else
 #define WCPP23EXT(warning, ...)		__VA_ARGS__
-#warning "Using WCPP23EXT in unnecessary!"
+#warning "Using WCPP23EXT might not be necessary."
 #endif	// __cplusplus < 202302L
+
+namespace std
+{
+	#if __cplusplus < 202002L
+	template <class Ptr>
+	constexpr auto to_address(const Ptr& p) noexcept { return std::pointer_traits<Ptr>::to_address(p); }
+	template <class T>
+	constexpr T* to_address(T* p) noexcept { return p; }
+	
+	template<class T>
+	struct type_identity { using type = T; };
+	template< class T >
+	using type_identity_t = typename type_identity<T>::type;
+	
+	template<class T>
+	struct remove_cvref { using type = std::remove_cv_t<std::remove_reference_t<T>>; };
+
+	template< class T >
+	using remove_cvref_t = typename remove_cvref<T>::type;
+	#endif	// __cplusplus < 202002L
+
+	#if __cplusplus < 202302L
+	template<typename T>
+	constexpr T byteswap(T value) noexcept
+	{
+		static_assert(std::is_integral_v<T>);
+		static_assert(std::has_unique_object_representations_v<T>, "T may not have padding bits");
+		
+		union
+		{
+			uint8_t arr[sizeof(T)];
+			T val;
+		} _t{.val = value};
+		
+		std::reverse(std::begin(_t.arr), std::end(_t.arr));
+		return _t.val;
+	}
+	#endif	// __cplusplus < 202302L
+}
 
 
 
@@ -60,6 +105,10 @@ namespace STM32T
 			constexpr uint16_t operator"" _u16(unsigned long long x) noexcept { return x; }
 			constexpr uint32_t operator"" _u32(unsigned long long x) noexcept { return x; }
 			constexpr uint64_t operator"" _u64(unsigned long long x) noexcept { return x; }
+			constexpr int8_t operator"" _i8(unsigned long long x) noexcept { return x; }
+			constexpr int16_t operator"" _i16(unsigned long long x) noexcept { return x; }
+			constexpr int32_t operator"" _i32(unsigned long long x) noexcept { return x; }
+			constexpr int64_t operator"" _i64(unsigned long long x) noexcept { return x; }
 		}
 		
 		/**
@@ -1638,17 +1687,8 @@ namespace STM32T
 		}
 		
 		template<typename T>
-		inline T le2be(const T t)
-		{
-			static_assert(!std::is_same_v<T, bool> && std::is_integral_v<T> && sizeof(T) > 1, "");
-			
-			SharedArray<T> _t {.val = t};
-			
-			for (uint8_t i = 0; i < sizeof(T) / 2; i++)
-				std::swap(_t.arr[i], _t.arr[sizeof(T) - 1 - i]);
-			
-			return _t.val;
-		}
+		[[deprecated("Use std::byteswap() instead. Will be removed in v0.7.0.")]]
+		inline T le2be(const T t) { return std::byteswap<T>(t); }
 		
 		template <class F, class F2, class R, class... Args>
 		inline bool Retry(uint8_t retry, const uint32_t delay_ms, F&& f_try, R ok, F2&& f_fail)

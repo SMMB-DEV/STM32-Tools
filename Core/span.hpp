@@ -1,34 +1,22 @@
 /**
 * @file
-* An almost identical recreation of `std::span` as much as it is possible in C++17
+* An almost identical recreation of `std::span` as much as it is possible in C++17. Equivalent to including `<span>`.
 */
 
 #pragma once
+
+#if __cplusplus < 202002L
 
 #include "./Utils.hpp"
 
 #include <cstddef>
 #include <limits>
 #include <array>
-#include <memory>		// pointer_traits
 
 
 
-namespace STM32T
+namespace std
 {
-	template <class Ptr>
-	constexpr auto to_address(const Ptr& p) noexcept { return std::pointer_traits<Ptr>::to_address(p); }
-	template <class T>
-	constexpr T* to_address(T* p) noexcept { return p; }
-	
-	
-	template<class T>
-	struct type_identity { using type = T; };
-	template< class T >
-	using type_identity_t = typename type_identity<T>::type;
-	
-	
-	
 	inline constexpr std::size_t dynamic_extent = std::numeric_limits<std::size_t>::max();
 	
 	template <typename T, std::size_t Extent = dynamic_extent>
@@ -60,60 +48,19 @@ namespace STM32T
 			pointer operator->() const { return p_elem; }
 			reference operator[](difference_type d) { return *(p_elem + d); }
 			
-			_riterator& operator++()
-			{
-				--p_elem;
-				return *this;
-			}
+			_riterator& operator++() { --p_elem; return *this; }
+			_riterator operator++(int) { auto tmp = *this; ++*this; return tmp; }
 			
-			_riterator operator++(int)
-			{
-				auto tmp = *this;
-				++*this;
-				return tmp;
-			}
+			_riterator& operator--() { ++p_elem; return *this; }
+			_riterator operator--(int) { auto tmp = *this; --*this; return tmp; }
 			
-			_riterator& operator--()
-			{
-				++p_elem;
-				return *this;
-			}
+			_riterator& operator+=(difference_type d) { p_elem -= d; return *this; }
+			_riterator& operator-=(difference_type d) { p_elem += d; return *this; }
 			
-			_riterator operator--(int)
-			{
-				auto tmp = *this;
-				--*this;
-				return tmp;
-			}
+			_riterator operator+(difference_type d) { _riterator temp = *this; return temp += d; }
+			_riterator operator-(difference_type d) { _riterator temp = *this; return temp -= d; }
 			
-			_riterator& operator+=(difference_type d)
-			{
-				p_elem -= d;
-				return *this;
-			}
-			
-			_riterator& operator-=(difference_type d)
-			{
-				p_elem += d;
-				return *this;
-			}
-			
-			_riterator operator+(difference_type d)
-			{
-				_riterator temp = *this;
-				return temp += d;
-			}
-			
-			_riterator operator-(difference_type d)
-			{
-				_riterator temp = *this;
-				return temp -= d;
-			}
-			
-			difference_type operator-(const _riterator& other)
-			{
-				return other.p_elem - p_elem;
-			}
+			difference_type operator-(const _riterator& other) { return other.p_elem - p_elem; }
 			
 			bool operator<(const _riterator& other) { return p_elem >= other.p_elem; }
 			bool operator<=(const _riterator& other) { return p_elem > other.p_elem; }
@@ -213,3 +160,14 @@ namespace STM32T
 		}
 	};
 }
+
+namespace STM32T
+{
+	template <typename T, std::size_t Extent = std::dynamic_extent>
+	using span [[deprecated("Use std::span isntead. Will be removed in v0.8.0.")]] = std::span<T, Extent>;
+}
+
+#else
+#include <span>
+#warning "You clould include <span> directly."
+#endif	// __cplusplus < 202002L
