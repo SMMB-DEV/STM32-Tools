@@ -33,5 +33,23 @@ Also backports a small portion of the `std` namespace.
 
 # How to use
 
+## Set up your project
+
+These steps are specific to Keil µVision projects.
+
+1. Go to `Project -> Options for Target ...` (or `Alt` + `F7`)
+
+![](./Docs/Setup-1.png)
+
+2. In the opened dialog, make sure you're using ARM Compiler 6 and then go to the `C/C++` tab.
+
+![](./Docs/Setup-2.png)
+
+3. Set the C++ language standard to C++17.
+
+![](./Docs/Setup-3.png)
+
+## Add the library
+
 1. Clone the repository as a submodule into your project (e.g. in `Project-Dir/Tools`) or just download it.
 2. Include the headers you need (`<Tools/module/header.hpp>`).

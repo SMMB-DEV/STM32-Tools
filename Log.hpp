@@ -904,6 +904,48 @@ namespace STM32T::Log
 	inline constexpr Logger g_defaultLogger(STM32T_DEFAULT_LOG_LEVEL, STM32T_DEFAULT_LOG_NAME, STM32T_DEFAULT_LOG_OUTPUT, STM32T_DEFAULT_LOG_TIMESTAMP,
 		STM32T_DEFAULT_LOG_ERROR_HANDLER, STM32T_DEFAULT_LOG_FATAL_HANDLER);
 	
+	
+	/**
+	* @defgroup internal_log_macros Internal logger macros
+	* Define these macros before including @ref Log.hpp to customize the internal logger.
+	*/
+	
+	#ifndef STM32T_LOG_INTERNAL_LEVEL
+	/// @ingroup internal_log_macros
+	#define	STM32T_LOG_INTERNAL_LEVEL			Level::None
+	#endif
+	
+	#ifndef STM32T_LOG_INTERNAL_NAME
+	/// @ingroup internal_log_macros
+	#define	STM32T_LOG_INTERNAL_NAME			"INT"sv
+	#endif
+	
+	#ifndef STM32T_LOG_INTERNAL_OUTPUT
+	/// @ingroup internal_log_macros
+	#define	STM32T_LOG_INTERNAL_OUTPUT			std::array{default_output_stdout}
+	#endif
+	
+	#ifndef STM32T_LOG_INTERNAL_TIMESTAMP
+	/// @ingroup internal_log_macros
+	#define	STM32T_LOG_INTERNAL_TIMESTAMP		default_timestamp
+	#endif
+	
+	#ifndef STM32T_LOG_INTERNAL_ERROR_HANDLER
+	/// @ingroup internal_log_macros
+	/// Is called (if specified) whenever a message with log level @ref STM32T::Log::Level::Error is logged.
+	#define	STM32T_LOG_INTERNAL_ERROR_HANDLER	nullptr
+	#endif
+	
+	#ifndef STM32T_LOG_INTERNAL_FATAL_HANDLER
+	/// @ingroup internal_log_macros
+	/// Is called (if specified) whenever a message with log level @ref STM32T::Log::Level::Fatal is logged.
+	#define	STM32T_LOG_INTERNAL_FATAL_HANDLER	&Error_Handler
+	#endif
+	
+	/// Internal logger object
+	inline constexpr Logger g_internalLogger(STM32T_LOG_INTERNAL_LEVEL, STM32T_LOG_INTERNAL_NAME, STM32T_LOG_INTERNAL_OUTPUT, STM32T_LOG_INTERNAL_TIMESTAMP,
+		STM32T_LOG_INTERNAL_ERROR_HANDLER, STM32T_LOG_INTERNAL_FATAL_HANDLER);
+	
 	template <auto& logger = g_defaultLogger>
 	[[gnu::always_inline]]
 	constexpr inline bool IsEnabled()
@@ -966,7 +1008,10 @@ namespace STM32T::Log
 			{
 				while (len)
 				{
-					for (size_t i = 0; len && i < line_count; i++, len--)
+					LOG_N<level, logger>("%02X", *arr++);
+					--len;
+					
+					for (size_t i = 1; len && i < line_count; ++i, --len)
 						LOG_N<level, logger>(" %02X", *arr++);
 					
 					LOG_N<level, logger>("\n");

@@ -169,5 +169,5 @@ namespace STM32T
 
 #else
 #include <span>
-#warning "You clould include <span> directly."
+#warning "You could include <span> directly."
 #endif	// __cplusplus < 202002L
