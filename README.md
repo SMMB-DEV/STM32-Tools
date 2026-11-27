@@ -52,4 +52,6 @@ These steps are specific to Keil µVision projects.
 ## Add the library
 
 1. Clone the repository as a submodule into your project (e.g. in `Project-Dir/Tools`) or just download it.
-2. Include the headers you need (`<Tools/module/header.hpp>`).
+2. Include the headers you need (`<Tools/module/header.hpp>`). 
+Most of the code is in single header files but for some libraries you also need to add a `.cpp` file to your project.
+The necessary `.cpp` files are (hopefully) outlined in the `.hpp` file's documentation.

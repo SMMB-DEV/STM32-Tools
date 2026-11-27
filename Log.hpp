@@ -946,21 +946,21 @@ namespace STM32T::Log
 	inline constexpr Logger g_internalLogger(STM32T_LOG_INTERNAL_LEVEL, STM32T_LOG_INTERNAL_NAME, STM32T_LOG_INTERNAL_OUTPUT, STM32T_LOG_INTERNAL_TIMESTAMP,
 		STM32T_LOG_INTERNAL_ERROR_HANDLER, STM32T_LOG_INTERNAL_FATAL_HANDLER);
 	
-	template <auto& logger = g_defaultLogger>
+	template <const auto& logger = g_defaultLogger>
 	[[gnu::always_inline]]
 	constexpr inline bool IsEnabled()
 	{
 		return logger.isEnabled();
 	}
 	
-	template <auto& logger = g_defaultLogger>
+	template <const auto& logger = g_defaultLogger>
 	[[gnu::always_inline]]
 	constexpr inline bool IsEnabled(const Level level)
 	{
 		return logger.isEnabled(level);
 	}
 	
-	template <const Level level, auto& logger = g_defaultLogger, class... Args>
+	template <const Level level, const auto& logger, class... Args>
 	[[gnu::always_inline]]
 	void _LOG(const char *fmt, Args... args)
 	{
@@ -975,7 +975,7 @@ namespace STM32T::Log
 		* Logs without any formatting or new line character by default. The specified @p level must be enabled.
 		* @tparam level If set to anything other than Level::None, enables formatting.
 		*/
-		template <const Level level = Level::None, auto& logger = g_defaultLogger, class... Args>
+		template <const Level level = Level::None, const auto& logger = g_defaultLogger, class... Args>
 		[[gnu::always_inline]]
 		inline void LOG_N(const char *fmt, Args... args)
 		{
@@ -983,25 +983,25 @@ namespace STM32T::Log
 				logger.log(Level::None, fmt, args...);
 		}
 		
-		template <auto& logger = g_defaultLogger, class... Args>
+		template <const auto& logger = g_defaultLogger, class... Args>
 		void LOG_F(const char *fmt, Args... args) { _LOG<Level::Fatal, logger>(fmt, args...); }
 		
-		template <auto& logger = g_defaultLogger, class... Args>
+		template <const auto& logger = g_defaultLogger, class... Args>
 		void LOG_E(const char *fmt, Args... args) { _LOG<Level::Error, logger>(fmt, args...); }
 		
-		template <auto& logger = g_defaultLogger, class... Args>
+		template <const auto& logger = g_defaultLogger, class... Args>
 		void LOG_W(const char *fmt, Args... args) { _LOG<Level::Warning, logger>(fmt, args...); }
 		
-		template <auto& logger = g_defaultLogger, class... Args>
+		template <const auto& logger = g_defaultLogger, class... Args>
 		void LOG_I(const char *fmt, Args... args) { _LOG<Level::Info, logger>(fmt, args...); }
 		
-		template <auto& logger = g_defaultLogger, class... Args>
+		template <const auto& logger = g_defaultLogger, class... Args>
 		void LOG_D(const char *fmt, Args... args) { _LOG<Level::Debug, logger>(fmt, args...); }
 		
-		template <const Level level = Level::None, auto& logger = g_defaultLogger, class... Args>
+		template <const Level level = Level::None, const auto& logger = g_defaultLogger, class... Args>
 		void LOG(const char *fmt, Args... args) { _LOG<level, logger>(fmt, args...); }
 		
-		template <const Level level = Level::None, auto& logger = g_defaultLogger>
+		template <const Level level = Level::None, const auto& logger = g_defaultLogger>
 		inline void LOGA(const uint8_t *arr, size_t len, const size_t line_count = 16)
 		{
 			if constexpr (logger.isEnabled() && logger.isEnabled(level))
@@ -1019,14 +1019,39 @@ namespace STM32T::Log
 			}
 		}
 		
-		template <const Level level = Level::None, auto& logger = g_defaultLogger>
+		template <const Level level = Level::None, const auto& logger = g_defaultLogger>
 		inline void LOGSEP()
 		{
 			LOG_N<level, logger>("--------------------------------------------------------------------------------\n");
 		}
 	}
 	
-	template <const Level level = Level::None, auto& logger = g_defaultLogger>
+	template <const Level level = Level::None, class... Args>
+	[[gnu::always_inline]]
+	inline void ILOG_N(const char *fmt, Args... args) { LOG_N<level, g_internalLogger>(fmt, args...); }
+	
+	template <class... Args>
+	void ILOG_F(const char *fmt, Args... args) { LOG_F<g_internalLogger>(fmt, args...); }
+	
+	template <class... Args>
+	void ILOG_E(const char *fmt, Args... args) { LOG_E<g_internalLogger>(fmt, args...); }
+	
+	template <class... Args>
+	void ILOG_W(const char *fmt, Args... args) { LOG_W<g_internalLogger>(fmt, args...); }
+	
+	template <class... Args>
+	void ILOG_I(const char *fmt, Args... args) { LOG_I<g_internalLogger>(fmt, args...); }
+	
+	template <class... Args>
+	void ILOG_D(const char *fmt, Args... args) { LOG_D<g_internalLogger>(fmt, args...); }
+	
+	template <const Level level = Level::None, class... Args>
+	void ILOG(const char *fmt, Args... args) { LOG<level, g_internalLogger>(fmt, args...); }
+	
+	template <const Level level = Level::None>
+	inline void ILOGA(const uint8_t *arr, size_t len, const size_t line_count = 16) { LOGA<level, g_internalLogger>(arr, len, line_count); }
+	
+	template <const Level level = Level::None, const auto& logger = g_defaultLogger>
 	inline void Startup()
 	{
 		if constexpr (logger.isEnabled() && logger.isEnabled(level))
