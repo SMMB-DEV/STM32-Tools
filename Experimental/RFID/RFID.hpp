@@ -16,6 +16,8 @@
 
 namespace STM32T::RFID
 {
+	static constexpr auto FDT_RX = std::chrono::duration<uint32_t, std::ratio<1, 13'560'000>>(1172);
+	
 	constexpr uint8_t
 		b1 = 0b0000'0001, b2 = 0b0000'0010, b3 = 0b0000'0100, b4 = 0b0000'1000, b5 = 0b0001'0000, b6 = 0b0010'0000, b7 = 0b0100'0000, b8 = 0b1000'0000,
 		b4321 = b4 | b3 | b2 | b1, b8765 = b8 | b7 | b6 | b5;
@@ -29,6 +31,8 @@ namespace STM32T::RFID
 		friend class STM32T::RFID::MFClassic;
 		
 	protected:
+		static constexpr uint32_t DEFAULT_TRANSCEIVE_TIMEOUT = 36;
+		
 		enum class Status : uint8_t
 		{
 			OK				,	// Success
@@ -39,7 +43,6 @@ namespace STM32T::RFID
 			INTERNAL_ERROR	,	// Internal error in the code. Should not happen ;-)
 			INVALID			,	// Invalid argument.
 			CRC_WRONG		,	// The CRC_A does not match
-			MIFARE_NACK		= 0xff	// A MIFARE PICC responded with NAK.
 		};
 		
 		static constexpr strv StatusName(Status stat)
@@ -54,7 +57,6 @@ namespace STM32T::RFID
 				case Status::INTERNAL_ERROR:	return "INTERNAL_ERROR"sv;
 				case Status::INVALID:			return "INVALID"sv;
 				case Status::CRC_WRONG:			return "CRC_WRONG"sv;
-				case Status::MIFARE_NACK:		return "MIFARE_NACK"sv;
 				default:						return "UNKNOWN"sv;
 			}
 		}
@@ -136,31 +138,20 @@ namespace STM32T::RFID
 		* 
 		* @param command			The command to execute. One of the PCD_Command enums.
 		* @param send				The data to transfer to the FIFO. @todo make the extent static?
+		* @param addCRC				If true, computes and adds the CRC to the last 2 bytes before sending data.
 		* @param backData			nullptr or pointer to buffer if data should be read back after executing the command.
 		* @param[inout] backLen		Max number of bytes to write to *backData / The number of bytes returned.
+		* @param[in] checkCRC		True => The last two bytes of the response is assumed to be a CRC_A that must be validated.
 		* @param waitIRq			The bits in the ComIrqReg register that signals successful completion of the command.
 		* @param[inout] validBits	The number of valid bits in the last byte. 0 for 8 valid bits.
 		* @param[in] rxAlign		Defines the bit position in backData[0] for the first bit received. Default 0.
-		* @param[in] checkCRC		True => The last two bytes of the response is assumed to be a CRC_A that must be validated.
 		* 
 		* @retval STATUS_OK on success
 		* @retval STATUS_??? otherwise.
+		* @note The implementation must respect FDT.
 		*/
-		virtual Status Transceive(std::span<const uint8_t> send, uint8_t *backData, uint8_t *backLen,
-			uint8_t *validBits = nullptr, uint8_t rxAlign = 0, bool checkCRC = false, const uint32_t timeout = 36) = 0;
-		
-		/**
-		* Always adds CRC and checks CRC.
-		*/
-		Status Transceive(std::span<uint8_t> send, uint8_t *backData, uint8_t *backLen, const uint32_t timeout = 36)
-		{
-			if (send.size() < 2)
-				return Status::INVALID;
-			
-			unpack_le(send.end() - 2, CalculateCRC(send.data(), send.size() - 2));
-			
-			return Transceive(std::span<const uint8_t>(send), backData, backLen, nullptr, 0, true, timeout);
-		}
+		virtual Status Transceive(std::span<uint8_t> send, bool addCRC, uint8_t *backData, uint8_t *backLen, bool checkCRC = false,
+			uint8_t *validBits = nullptr, uint8_t rxAlign = 0, const uint32_t timeout = DEFAULT_TRANSCEIVE_TIMEOUT) = 0;
 		
 		/**
 		* @param rs		True: S-Block
@@ -200,7 +191,7 @@ namespace STM32T::RFID
 		{
 			uint8_t cmd[4] = { 0xE0, static_cast<uint8_t>((FSDI << 4) | (CID & 0xF)) }, resp[64], respLen = sizeof(resp);
 			
-			if (const Status stat = Transceive(std::span<uint8_t>(cmd), resp, &respLen); stat != Status::OK)
+			if (const Status stat = Transceive({cmd, sizeof(cmd)}, true, resp, &respLen); stat != Status::OK)
 				return stat;
 			
 			if (respLen < 3 || respLen - 2 != resp[0])
@@ -242,7 +233,7 @@ namespace STM32T::RFID
 			
 			uint8_t resp[3], respLen = sizeof(resp);
 			
-			const Status stat = Transceive(std::span<uint8_t>{cmd, size_t(len)}, resp, &respLen);
+			const Status stat = Transceive({cmd, size_t(len)}, true, resp, &respLen);
 			if (stat != Status::OK)
 				return stat;
 			
@@ -259,6 +250,13 @@ namespace STM32T::RFID
 		* @param id4			The last 4 bytes of the UID
 		*/
 		virtual Status Classic_Authenticate(bool keyB, uint8_t blockAddr, const uint8_t *key6, const uint8_t *id4) = 0;
+		
+	public:
+		/**
+		* Sends REQA command and automatically selects a PICC (if available).
+		* @note The lifetime of @p pcd must be more than the lifetime of the returned PICC.
+		*/
+		std::optional<PICC> SelectPICC();
 	};
 	
 	class MFRC522 : public PCD
@@ -336,36 +334,36 @@ namespace STM32T::RFID
 			if (count > 64 || count < 1)
 				return;
 			
-			uint8_t addr[64];
-			memset(addr, Addr4Read(reg), count - 1);
-			addr[count - 1] = 0;
+			uint8_t addr[64 + 1];
+			memset(addr, Addr4Read(reg), count);
+			addr[count] = 0;
 			
 			m_cs.Reset();
 			
 			HAL_SPI_Transmit(p_spi, addr, 1, HAL_MAX_DELAY);
-			HAL_SPI_TransmitReceive(p_spi, addr, vals, count, HAL_MAX_DELAY);
+			HAL_SPI_TransmitReceive(p_spi, addr + 1, vals, count, HAL_MAX_DELAY);
 			
 			m_cs.Set();
 		}
 		
-		void Read(Reg reg, uint8_t *vals, uint8_t count, uint8_t rxAlign)
+		void Read(Reg reg, uint8_t *const vals, const uint8_t count, uint8_t rxAlign)
 		{
-			if (count > 64 || count < 2)
+			if (count > 64 || count < 1)
 				return;
 			
-			uint8_t addr[64];
-			memset(addr, Addr4Read(reg), count - 2);
-			addr[count - 2] = 0;
+			uint8_t addr[64 + 1];
+			memset(addr, Addr4Read(reg), count);
+			addr[count] = 0;
 			
 			m_cs.Reset();
 			
 			HAL_SPI_Transmit(p_spi, addr, 1, HAL_MAX_DELAY);
 			
 			uint8_t first, mask = 0xFF << rxAlign;
-			HAL_SPI_TransmitReceive(p_spi, addr, &first, 1, HAL_MAX_DELAY);
+			HAL_SPI_TransmitReceive(p_spi, addr + 1, &first, 1, HAL_MAX_DELAY);
 			vals[0] = (vals[0] & ~mask) | (first & mask);
 			
-			HAL_SPI_TransmitReceive(p_spi, addr, vals + 1, count - 1, HAL_MAX_DELAY);
+			HAL_SPI_TransmitReceive(p_spi, addr + 2, vals + 1, count - 1, HAL_MAX_DELAY);
 			
 			m_cs.Set();
 		}
@@ -389,7 +387,7 @@ namespace STM32T::RFID
 			m_cs.Set();
 		}
 		
-		void WriteBits(const Reg reg, const uint8_t mask, uint8_t bits)
+		void WriteBits(const Reg reg, uint8_t bits, const uint8_t mask)
 		{
 			bits &= mask;
 			const uint8_t val = Read(reg);
@@ -398,8 +396,8 @@ namespace STM32T::RFID
 				Write(reg, (val & ~mask) | bits);
 		}
 		
-		void SetBits(const Reg reg, const uint8_t mask) { WriteBits(reg, mask, 0xFF); }
-		void ClearBits(const Reg reg, const uint8_t mask) { WriteBits(reg, mask, 0); }
+		void SetBits(const Reg reg, const uint8_t mask) { WriteBits(reg, 0xFF, mask); }
+		void ClearBits(const Reg reg, const uint8_t mask) { WriteBits(reg, 0, mask); }
 		
 		bool Wait(const Reg reg, const uint8_t val, const uint16_t timeout_us)
 		{
@@ -446,7 +444,7 @@ namespace STM32T::RFID
 		* @retval STATUS_??? otherwise.
 		*/
 		Status PCD_CommunicateWithPICC(Cmd command, const std::span<const uint8_t> send, uint8_t *backData, uint8_t *backLen,
-			uint8_t waitIRq, uint8_t *validBits = nullptr, uint8_t rxAlign = 0, bool checkCRC = false, const uint32_t timeout = 36)
+			uint8_t waitIRq, uint8_t *validBits = nullptr, uint8_t rxAlign = 0, bool checkCRC = false, const uint32_t timeout = DEFAULT_TRANSCEIVE_TIMEOUT)
 		{
 			// Prepare values for BitFramingReg
 			uint8_t txLastBits = validBits ? *validBits : 0;
@@ -458,15 +456,26 @@ namespace STM32T::RFID
 			Write(Reg::FIFOData, send.data(), send.size());			// Write sendData to the FIFO
 			Write(Reg::BitFraming, bitFraming);						// Bit adjustments
 			Command(command);										// Execute the command
+			
 			if (command == Cmd::Transceive)
+			{
 				SetBits(Reg::BitFraming, 0x80);						// StartSend=1, transmission of data starts
+				
+				const uint32_t start = HAL_GetTick();
+				do
+				{
+					const uint8_t n = Read(Reg::ComIrq);
+					if (n & 0b0100'0000)	// TxIRq
+						break;
+				}
+				while (HAL_GetTick() - start <= 5);
+			}
 			
 			// Wait here for the command to complete. The bits specified in the
 			// `waitIRq` parameter define what bits constitute a completed command.
 			// When they are set in the ComIrqReg register, then the command is
 			// considered complete.
 			
-			// todo: Take into account the tranmission time.
 			const uint32_t deadline_start = HAL_GetTick();
 			bool completed = false;
 			
@@ -480,7 +489,7 @@ namespace STM32T::RFID
 				}
 			}
 			while (HAL_GetTick() - deadline_start <= timeout);
-
+			
 			// Nothing happened. Communication with the MFRC522 might be down.
 			if (!completed)
 				return Status::TIMEOUT;
@@ -489,7 +498,7 @@ namespace STM32T::RFID
 			uint8_t errorRegValue = Read(Reg::Error);	// ErrorReg[7..0] bits are: WrErr TempErr reserved BufferOvfl CollErr CRCErr ParityErr ProtocolErr
 			if (errorRegValue & 0x13)					// BufferOvfl ParityErr ProtocolErr
 				return Status::ERROR;
-		  
+			
 			uint8_t _validBits = 0;
 			
 			// If the caller wants data back, get it from the MFRC522.
@@ -513,10 +522,6 @@ namespace STM32T::RFID
 			// Perform CRC_A validation if requested.
 			if (backData && backLen && checkCRC)
 			{
-				// In this case a MIFARE Classic NAK is not OK.
-				if (*backLen == 1 && _validBits == 4)
-					return Status::MIFARE_NACK;
-				
 				// We need at least the CRC_A value and all 8 bits of the last byte must be received.
 				if (*backLen < 2 || _validBits != 0)
 					return Status::CRC_WRONG;
@@ -531,9 +536,17 @@ namespace STM32T::RFID
 			return Status::OK;
 		}
 		
-		Status Transceive(std::span<const uint8_t> send, uint8_t *backData, uint8_t *backLen,
-			uint8_t *validBits, uint8_t rxAlign, bool checkCRC, const uint32_t timeout) override
+		Status Transceive(std::span<uint8_t> send, bool addCRC, uint8_t *backData, uint8_t *backLen, bool checkCRC = false,
+			uint8_t *validBits = nullptr, uint8_t rxAlign = 0, const uint32_t timeout = DEFAULT_TRANSCEIVE_TIMEOUT) override
 		{
+			if (addCRC)
+			{
+				if (send.size() < 2)
+					return Status::INVALID;
+				
+				unpack_le(std::to_address(send.end()) - 2, CalculateCRC(send.data(), send.size() - 2));
+			}
+			
 			uint8_t waitIRq = 0x30;		// Idle, Rx
 			return PCD_CommunicateWithPICC(Cmd::Transceive, send, backData, backLen, waitIRq, validBits, rxAlign, checkCRC, timeout);
 		}
@@ -551,8 +564,7 @@ namespace STM32T::RFID
 			
 			ClearBits(Reg::Coll, 0x80);					// ValuesAfterColl=1 => Bits received after collision are cleared.
 			uint8_t validBits = 7;						// Short frame (7 bits)
-			const Status status = PCD_CommunicateWithPICC(Cmd::Transceive, std::span<const uint8_t>{&command, 1u},
-				reinterpret_cast<uint8_t *>(&atqa), &bufferSize, 0x30, &validBits);
+			const Status status = Transceive({&command, 1u}, false, reinterpret_cast<uint8_t *>(&atqa), &bufferSize, false, &validBits);
 			
 			if (status != Status::OK)	// todo: check COLLISION as well?
 				return status;
@@ -796,7 +808,7 @@ namespace STM32T::RFID
 			std::memcpy(send + 8, id4, 4);	// The last 4 bytes of the UID
 			
 			// Start the authentication.
-			return PCD_CommunicateWithPICC(Cmd::MFAuthent, send, nullptr, nullptr, 0x10);		// IdleIRq
+			return PCD_CommunicateWithPICC(Cmd::MFAuthent, {send, sizeof(send)}, nullptr, nullptr, 0x10, nullptr, 0, false, 4);		// IdleIRq
 		}
 		
 	public:
@@ -874,6 +886,7 @@ namespace STM32T::RFID
 		};
 		
 	private:
+		friend class STM32T::RFID::PCD;
 		friend class STM32T::RFID::MFClassic;
 		
 		struct VerInfo { uint8_t vendorId, type, subType, majorVersion, minorVersion, storageSize, protocol; };
@@ -895,7 +908,7 @@ namespace STM32T::RFID
 		{
 			uint8_t buf[10] = { 0x60 }, len = sizeof(buf);
 			
-			const PCD::Status stat = p_pcd->Transceive(std::span<uint8_t>(buf, 3u), buf, &len);
+			const PCD::Status stat = p_pcd->Transceive({buf, 3u}, true, buf, &len);
 			if (stat != PCD::Status::OK)
 				return std::nullopt;
 			
@@ -911,10 +924,11 @@ namespace STM32T::RFID
 		std::optional<VerInfo> NXP_GET_VERSION_L4()
 		{
 			// todo: I-Block
-			static constexpr uint8_t CMD[5] = { 0x90, 0x60, 0x00, 0x00, 0x00 };
+			uint8_t cmd[5] = { 0x90, 0x60, 0x00, 0x00, 0x00 };
+			
 			uint8_t resp[9], respLen = sizeof(resp);
 			
-			const PCD::Status stat = p_pcd->Transceive(CMD, resp, &respLen);
+			const PCD::Status stat = p_pcd->Transceive({cmd, sizeof(cmd)}, false, resp, &respLen);
 			if (stat != MFRC522::Status::OK)
 			{
 				return std::nullopt;
@@ -946,30 +960,13 @@ namespace STM32T::RFID
 		}
 		
 	public:
-		PICC(const PICC &other) = default;
-		PICC(PICC &&other) = default;
-		PICC & operator=(const PICC &other) = default;
-		PICC & operator=(PICC &&other) = default;
-		
 		bool operator==(const PICC &other) const
 		{
-			return p_pcd == other.p_pcd && m_type == other.m_type && m_sak == other.m_sak && m_idLen == other.m_idLen && memcmp(m_id, other.m_id, m_idLen) == 0;
+			return p_pcd == other.p_pcd && m_type == other.m_type && m_sak == other.m_sak && m_idLen == other.m_idLen
+				&& memcmp(m_id, other.m_id, m_idLen) == 0;
 		}
 		
 		bool operator!=(const PICC &other) const { return !operator==(other); }
-		
-		/**
-		* Sends REQA command and automatically selects a PICC (if available).
-		* @note The lifetime of @p pcd must be more than the lifetime of the returned PICC.
-		*/
-		static std::optional<PICC> Select(PCD &pcd)
-		{
-			PICC picc(&pcd);
-			if (picc.Select())
-				return std::move(picc);
-			
-			return std::nullopt;
-		}
 		
 		/**
 		* Determines whether the PICC supports ISO 14443-4 based on the SAK.
@@ -1269,6 +1266,14 @@ namespace STM32T::RFID
 		MFClassic asClassic();
 	};
 	
+	
+	
+	/**
+	* MIFARE Classic access bits
+	* @retval	0b000x'000y'000z	x = (@p n & 0b100) >> 2, y = (@p n & 0b010) >> 1, z = @p n & 0b001
+	*/
+	constexpr uint16_t operator"" _mfca(unsigned long long n) noexcept { return (n & 0b001) | ((n & 0b010) << 3) | ((n & 0b100) << 6); }
+	
 	/// Handles MIFARE Classic EV1 1K/4K commands
 	class MFClassic
 	{
@@ -1276,34 +1281,398 @@ namespace STM32T::RFID
 		
 		//enum class Cmd : uint8_t {  };
 		
-		PICC &m_picc;
-		std::optional<uint8_t> m_authAddr;
+		PICC *p_picc;
+		uint8_t m_authSector = 0xFF;
 		
-		MFClassic(PICC &picc) : m_picc(picc) {}
-		
-		bool IsBlockAuth(uint8_t blockAddr)
-		{
-			if (!m_authAddr)
-				return false;
-			
-			if (blockAddr < 32 * 4)
-				return blockAddr / 4 == *m_authAddr / 4;
-			
-			return blockAddr / 16 == *m_authAddr / 16;
-		}
+		MFClassic(PICC *picc) : p_picc(picc) {}
 		
 	public:
-		uint8_t keyA[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF }, keyB[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+		/// Represents an authenticated sector
+		class Sector
+		{
+			friend class STM32T::RFID::MFClassic;
+			
+			static constexpr uint8_t ACK = 0x0A;
+			
+			MFClassic *const cp_mfc;
+			uint32_t m_bits;	///< Bytes: D1, D0, C3, C2, C1, C3n, C2n, C1n
+			const uint8_t c_base;
+			const bool c_keyB;
+			
+			/**
+			* Access bits for a block
+			* @param	b					[0:3] even for big sectors
+			* @retval	0b000x'000y'000z	x = C3, y = C2, z = C1
+			*/
+			[[gnu::pure]] constexpr uint16_t C(uint8_t b) const { return m_bits >> (b + 12) & 0b111_mfca; }
+			
+			constexpr bool validate() const { return (~m_bits & 0xFFFu) == (m_bits >> 12 & 0xFFFu); }
+			
+			/**
+			* @param	data				Must be at least 4 bytes long.
+			*/
+			Sector(MFClassic *mfc, uint8_t base, bool keyB) : cp_mfc(mfc), c_base(base), c_keyB(keyB) {}\
+			
+			// Write, Increment, Decrement, Restore, Transfer
+			template <bool W>
+			bool WIDRT(uint8_t command, uint8_t block, std::span<const uint8_t, W ? 16 : 4> data)
+			{
+				if (block >= BlockCount())
+					return false;
+				
+				uint8_t cmd[18] = { command, uint8_t(c_base + block) }, len = 1, validBits = 0;
+				
+				auto stat = cp_mfc->p_picc->p_pcd->Transceive({cmd, 4u}, true, cmd, &len, false, &validBits, 0, 6);	// 5.059 ms
+				if (stat != PCD::Status::OK || len != 1 || validBits != 4 || (cmd[0] & 0x0F) != ACK)
+					return false;
+				
+				std::memcpy(cmd, data.data(), data.size());
+				validBits = 0;
+				stat = cp_mfc->p_picc->p_pcd->Transceive({cmd, data.size() + 2u}, true, cmd, &len, false, &validBits, 0, W ? 11 : 6);	// 10.059/5.059 ms
+				
+				if (!W)
+				{
+					if (stat != PCD::Status::TIMEOUT)
+					return false;
+				}
+				else if (stat != PCD::Status::OK || len != 1 || validBits != 4 || (cmd[0] & 0x0F) != ACK)
+					return false;
+				
+				return true;
+			}
+			
+		public:
+			/**
+			* Reads the sector trailer block and updates access conditions.
+			*/
+			bool Refresh()
+			{
+				uint8_t data[18];
+				if (Read(BlockCount() - 1, data))
+				{
+					m_bits = pack_le<uint32_t>(data + 6);
+					return true;
+				}
+				
+				return false;
+			}
+			
+			constexpr bool canReadA() const { return canReadA(c_keyB); }
+			constexpr bool canWriteA() const { return canWriteA(c_keyB); }
+			constexpr bool canReadB() const { return canReadB(c_keyB); }
+			constexpr bool canWriteB() const { return canWriteB(c_keyB); }
+			constexpr bool canReadAccessBits() const { return canReadAccessBits(c_keyB); }
+			
+			constexpr bool canWriteAccessBits() const { return canWriteAccessBits(c_keyB); }
+			
+			/**
+			* @param	b	[0:2] or [0:14]: The block number in the sector
+			* @note For sectors with more than 4 blocks, the access conditions are the same for groups of 5 blocks (0:4, 5:9, 10:14).
+			*/
+			constexpr bool canReadBlock(uint8_t b) const { return canReadBlock(b, c_keyB); }
+			
+			/// @copydetails canReadBlock
+			constexpr bool canWriteBlock(uint8_t b) const { return canWriteBlock(b, c_keyB); }
+			
+			/// @copydetails canReadBlock
+			constexpr bool canIncBlock(uint8_t b) const { return canIncBlock(b, c_keyB); }
+			
+			/**
+			* Decrement, Transfer, Restore
+			* @copydetails canReadBlock
+			*/
+			constexpr bool canDTRBlock(uint8_t b) const { return canDTRBlock(b, c_keyB); }
+			
+			
+			
+			/**
+			* @copybrief canReadA
+			* @copydetails canReadA
+			*/
+			constexpr bool canReadA(bool keyB) const { return false; }
+			
+			/**
+			* @copybrief canWriteA
+			* @copydetails canWriteA
+			*/
+			constexpr bool canWriteA(bool keyB) const
+			{
+				if (!keyB)
+					return (C(3) & 0b011_mfca) == 0b000_mfca;
+				else
+					return C(3) == 0b001_mfca || C(3) == 0b110_mfca;
+			}
+			
+			/**
+			* @copybrief canReadB
+			* @copydetails canReadB
+			*/
+			constexpr bool canReadB(bool keyB) const
+			{
+				if (!keyB)
+					return C(3) == 0b000_mfca || C(3) == 0b010_mfca || C(3) == 0b100_mfca;
+				else
+					return false;
+			}
+			
+			/**
+			* @copybrief canWriteB
+			* @copydetails canWriteB
+			*/
+			constexpr bool canWriteB(bool keyB) const { return canWriteB(keyB); }
+			
+			/**
+			* @copybrief canReadAccessBits
+			* @copydetails canReadAccessBits
+			*/
+			constexpr bool canReadAccessBits(bool keyB) const
+			{
+				if (!keyB)
+					return true;
+				else
+					return !canReadB(false);
+			}
+			
+			/**
+			* @copybrief canWriteAccessBits
+			* @copydetails canWriteAccessBits
+			*/
+			constexpr bool canWriteAccessBits(bool keyB) const
+			{
+				if (!keyB)
+					return C(3) == 0b100_mfca;
+				else
+					return C(3) == 0b110_mfca || C(3) == 0b101_mfca;
+			}
+			
+			/**
+			* @copybrief canReadBlock
+			* @copydetails canReadBlock
+			*/
+			constexpr bool canReadBlock(uint8_t b, bool keyB) const
+			{
+				if (c_base >= 128)
+					b /= 5;
+				
+				if (b > 2 || C(b) == 0b111_mfca)
+					return false;
+				
+				if (!keyB)
+					return C(b) != 0b110_mfca && C(b) != 0b101_mfca;
+				else
+					return !canReadB(false);
+			}
+			
+			/**
+			* @copybrief canWriteBlock
+			* @copydetails canWriteBlock
+			*/
+			constexpr bool canWriteBlock(uint8_t b, bool keyB) const
+			{
+				if (c_base >= 128)
+					b /= 5;
+				
+				if (b > 2)
+					return false;
+				
+				if (!keyB)
+					return C(b) == 0b000_mfca;
+				else
+					return !canReadB(false) && (C(b) == 0b000_mfca || C(b) == 0b001_mfca || C(b) == 0b011_mfca || C(b) == 0b110_mfca);
+			}
+			
+			/**
+			* @copybrief canIncBlock
+			* @copydetails canIncBlock
+			*/
+			constexpr bool canIncBlock(uint8_t b, bool keyB) const
+			{
+				if (c_base >= 128)
+					b /= 5;
+				
+				if (b > 2)
+					return false;
+				
+				if (!keyB)
+					return C(b) == 0b000_mfca;
+				else
+					return !canReadB(false) && (C(b) == 0b000_mfca || C(b) == 0b011_mfca);
+			}
+			
+			/**
+			* @copybrief canDTRBlock
+			* @copydetails canDTRBlock
+			*/
+			constexpr bool canDTRBlock(uint8_t b, bool keyB) const
+			{
+				if (c_base >= 128)
+					b /= 5;
+				
+				if (b > 2)
+					return false;
+				
+				return !canReadB(false) && (C(b) == 0b000_mfca || C(b) == 0b011_mfca || C(b) == 0b100_mfca);
+			}
+			
+			
+			
+			/// @returns The number of block in the sector.
+			[[gnu::pure]] constexpr uint8_t BlockCount() const { return c_base < 128 ? 4 : 16; }
+			
+			/// @returns The absolute address of the first block in the sector
+			[[gnu::pure]] constexpr uint8_t FirstBlock() const { return c_base; }
+			
+			/**
+			* @param		block		The block number [0:3] or [0:15]
+			* @param[out]	data		Must be at least 18 bytes long. The first 16 bytes will be the block data.
+			* @note @p data will always be modified, even if the return value is @c false .
+			*/
+			bool Read(uint8_t block, std::span<uint8_t, 18> data) const
+			{
+				if (block >= BlockCount())
+					return false;
+				
+				data[0] = 0x30;
+				data[1] = c_base + block;
+				
+				uint8_t len = 18;
+				const auto stat = cp_mfc->p_picc->p_pcd->Transceive(data.first(4), true, data.data(), &len, true, nullptr, 0, 7);	// 6.548 ms
+				
+				return stat == PCD::Status::OK && len == 18;
+			}
+			
+			/**
+			* @param		block		The block number [0:3] or [0:15]
+			* @param		data		Must be at least 16 bytes long.
+			* @attention Be carefrul when writing to the sector trailer block (`BlockCount() - 1`) as writing an invalid value will block the whole sector.
+			*/
+			bool Write(uint8_t block, std::span<const uint8_t, 16> data) { return WIDRT<true>(0xA0, block, data); }
+			
+			/**
+			* @brief Creates a value block with the address of `FirstBlock() + block`. Overwrites any existing value.
+			* @param		block		The block number [0:2] or [0:14]
+			* @param		val			The value to write
+			* @note The Transfer() command can also be used to create a value block by copying another value block.
+			*/
+			bool SetValue(uint8_t block, int32_t val = 0) { return SetValue(block, c_base + block, val); }
+			
+			/**
+			* Creates a value block\. Overwrites any existing value.
+			* @param		block		The block number [0:2] or [0:14]
+			* @param		addr		The address to put in the value block
+			* @param		val			The value to write
+			* @note The Transfer() command can also be used to create a value block by copying another value block.
+			*/
+			bool SetValue(uint8_t block, uint8_t addr, int32_t val = 0)
+			{
+				if (block >= BlockCount() - 1)
+					return false;
+				
+				uint8_t data[16];
+				unpack_le<int32_t>(data, val);
+				
+				data[8] = data[0];
+				data[9] = data[1];
+				data[10] = data[2];
+				data[11] = data[3];
+				
+				data[4] = ~data[0];
+				data[5] = ~data[1];
+				data[6] = ~data[2];
+				data[7] = ~data[3];
+				
+				data[12] = data[14] = c_base + block;
+				data[13] = data[15] = ~data[12];
+				
+				return Write(block, data);
+			}
+			
+			/**
+			* Checks if a block is a value block and returns the stored value.
+			* @param		block		The block number [0:2] or [0:14]
+			* @param		data		The contents of the block. If not provided, it will be read from the PICC.
+			* @retval		val,addr	A pair of the stored value and stored address
+			*/
+			constexpr std::optional<std::pair<int32_t, uint8_t>> GetValue(uint8_t block, std::optional<std::span<const uint8_t, 16>> data = std::nullopt)
+			{
+				if (block >= BlockCount() - 1)
+					return std::nullopt;
+				
+				uint8_t _b[18];
+				const uint8_t *buf = _b;
+				
+				if (!data)
+				{
+					if (!Read(block, _b))
+						return std::nullopt;
+				}
+				else
+					buf = data->data();
+				
+				const int32_t val = pack_le<int32_t>(buf);
+				
+				if (pack_le<int32_t>(buf + 8) == val
+					&& pack_le<int32_t>(buf + 4) == ~val
+					&& buf[12] == buf[14] && buf[13] == buf[15] && uint8_t(~buf[13]) == buf[12])
+					return std::make_pair(val, buf[12]);
+				
+				return std::nullopt;
+			}
+			
+			/**
+			* @param		block		The block number [0:2] or [0:14]
+			* @param		inc			The value to add to the stored value
+			*/
+			bool Increment(uint8_t block, int32_t inc)
+			{
+				return WIDRT<false>(0xC1, block, std::span<const uint8_t, 4>{reinterpret_cast<const uint8_t *>(&inc), 4u});
+			}
+			
+			/**
+			* @param		block		The block number [0:2] or [0:14]
+			* @param		dec			The value to subtract from the stored value
+			*/
+			bool Decrement(uint8_t block, int32_t dec)
+			{
+				return WIDRT<false>(0xC0, block, std::span<const uint8_t, 4>{reinterpret_cast<const uint8_t *>(&dec), 4u});
+			}
+			
+			/**
+			* @param		block		The block number [0:2] or [0:14]
+			* @param		dec			The value to subtract from the stored value
+			*/
+			bool Restore(uint8_t block)
+			{
+				uint8_t _buf[4];
+				return WIDRT<false>(0xC2, block, _buf);
+			}
+			
+			bool Transfer(uint8_t block)
+			{
+				if (block >= BlockCount())
+					return false;
+				
+				uint8_t cmd[4] = { 0xB0, uint8_t(c_base + block) }, len = 1, validBits = 0;
+				
+				auto stat = cp_mfc->p_picc->p_pcd->Transceive(cmd, true, cmd, &len, false, &validBits, 0, 11);	// 10.059 ms
+				if (stat != PCD::Status::OK || len != 1 || validBits != 4 || (cmd[0] & 0x0F) != ACK)
+					return false;
+				
+				return true;
+			}
+		};
+		
+		friend class STM32T::RFID::MFClassic::Sector;
 		
 		~MFClassic()
 		{
-			if (m_authAddr)
+			if (m_authSector != 0xFF)
 				;	// todo:
 		}
 		
-		constexpr size_t BlockCount() const
+		[[gnu::pure]] constexpr size_t BlockCount() const
 		{
-			switch (m_picc.m_type)
+			switch (p_picc->m_type)
 			{
 				case PICC::Type::MF_MINI:	return 5 * 4;
 				case PICC::Type::MF_CL_1K:	return 16 * 4;
@@ -1312,9 +1681,21 @@ namespace STM32T::RFID
 			}
 		}
 		
-		constexpr size_t SectorBlockCount(uint8_t sector) const
+		[[gnu::pure]] constexpr uint8_t SectorCount() const
 		{
-			switch (m_picc.m_type)
+			switch (p_picc->m_type)
+			{
+				case PICC::Type::MF_MINI:	return 5;
+				case PICC::Type::MF_CL_1K:	return 16;
+				case PICC::Type::MF_CL_4K:	return 32 + 8;
+				default:					return 0;
+			}
+		}
+		
+		/// @returns The number of blocks in the sector;
+		[[gnu::pure]] constexpr uint8_t SectorBlockCount(uint8_t sector) const
+		{
+			switch (p_picc->m_type)
 			{
 				case PICC::Type::MF_MINI:	return sector < 5 ? 4 : 0;
 				case PICC::Type::MF_CL_1K:	return sector < 16 ? 4 : 0;
@@ -1323,9 +1704,10 @@ namespace STM32T::RFID
 			}
 		}
 		
-		constexpr size_t SectorBlockNumber(uint8_t sector) const
+		/// @returns The block number of the first block in the sector.
+		[[gnu::pure]] constexpr uint8_t SectorBlockNumber(uint8_t sector) const
 		{
-			switch (m_picc.m_type)
+			switch (p_picc->m_type)
 			{
 				case PICC::Type::MF_MINI:	return sector < 5 ? sector * 4 : 0;
 				case PICC::Type::MF_CL_1K:	return sector < 16 ? sector * 4 : 0;
@@ -1334,37 +1716,88 @@ namespace STM32T::RFID
 			}
 		}
 		
-		bool Authenticate(bool useKeyB, uint8_t blockAddr)
+		[[gnu::pure]] constexpr uint8_t BlockSectorNumber(uint8_t block) const
 		{
-			if (!m_picc.m_selected && !m_picc.Select())
-				return false;
-			
-			if (IsBlockAuth(blockAddr))
-				return true;
-			
-			const auto stat = m_picc.p_pcd->Classic_Authenticate(useKeyB, blockAddr, useKeyB ? keyB : keyA, m_picc.m_id + m_picc.m_idLen - 4);
-			if (stat == PCD::Status::OK)
-				m_authAddr = blockAddr;
-			
-			return m_authAddr.has_value();
+			switch (p_picc->m_type)
+			{
+				case PICC::Type::MF_MINI:	return block < BlockCount() ? block / SectorBlockCount(0) : 0;
+				case PICC::Type::MF_CL_1K:	return block < BlockCount() ? block / SectorBlockCount(0) : 0;
+				case PICC::Type::MF_CL_4K:	return block < 32 * 4 ? block / SectorBlockCount(0) : block / SectorBlockCount(32);
+				default:					return 0;
+			}
 		}
 		
 		/**
-		* @param data		Must be at least 18 bytes long. The first 16 bytes will be the block data.
-		* @note @p data will always be modified, even if the return value is @c false .
+		* Authenticates the sector that contains @p blockAddr.
+		* @param	key				Must be at least 6 bytes long
+		* @param	useKeyB			If @c true, uses key B for authentication, otherwise uses key A.
+		* @param	autoRefresh		If @c true, attempts refreshing the sector after authentication.
+		* @note The returned object becomes invalid if another sector is authenticated.
 		*/
-		bool Read(uint8_t blockAddr, uint8_t *data)
+		std::optional<Sector> AuthenticateBlock(uint8_t blockAddr, const uint8_t *key, bool useKeyB, bool autoRefresh)
 		{
-			if (!IsBlockAuth(blockAddr))
-				return false;
+			if (!p_picc->m_selected)
+			{
+				if (p_picc->Select())
+					m_authSector = 0xFF;
+				else
+					return std::nullopt;
+			}
 			
-			data[0] = 0x30;
-			data[1] = blockAddr;
+			if (blockAddr >= BlockCount())
+				return std::nullopt;
 			
-			uint8_t len = 18;
-			const auto stat = m_picc.p_pcd->Transceive(std::span<uint8_t>{data, 4u}, data, &len);
+			const uint8_t sector = BlockSectorNumber(blockAddr);
 			
-			return stat == PCD::Status::OK && len == 18;
+			if (m_authSector != sector)
+			{
+				if (p_picc->p_pcd->Classic_Authenticate(useKeyB, blockAddr, key, p_picc->m_id + p_picc->m_idLen - 4) == PCD::Status::OK)
+					m_authSector = sector;
+				else
+				{
+					//m_authSector = 0xFF;
+					return std::nullopt;
+				}
+			}
+			
+			Sector s = Sector(this, SectorBlockNumber(sector), useKeyB);
+			if (autoRefresh && !s.Refresh())
+				return std::nullopt;
+			
+			return std::move(s);
+		}
+		
+		/// Authenticates a sector.
+		/// @copydetails AuthenticateBlock
+		std::optional<Sector> AuthenticateSector(uint8_t sector, const uint8_t *key, bool useKeyB, bool autoRefresh)
+		{
+			if (!p_picc->m_selected)
+			{
+				if (p_picc->Select())
+					m_authSector = 0xFF;
+				else
+					return std::nullopt;
+			}
+			
+			if (sector >= SectorCount())
+				return std::nullopt;
+			
+			if (m_authSector != sector)
+			{
+				if (p_picc->p_pcd->Classic_Authenticate(useKeyB, SectorBlockNumber(sector), key, p_picc->m_id + p_picc->m_idLen - 4) == PCD::Status::OK)
+					m_authSector = sector;
+				else
+				{
+					//m_authSector = 0xFF;
+					return std::nullopt;
+				}
+			}
+			
+			Sector s = Sector(this, SectorBlockNumber(sector), useKeyB);
+			if (autoRefresh && !s.Refresh())
+				return std::nullopt;
+			
+			return std::move(s);
 		}
 	};
 }
