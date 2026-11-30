@@ -446,6 +446,8 @@ namespace STM32T::RFID
 		Status PCD_CommunicateWithPICC(Cmd command, const std::span<const uint8_t> send, uint8_t *backData, uint8_t *backLen,
 			uint8_t waitIRq, uint8_t *validBits = nullptr, uint8_t rxAlign = 0, bool checkCRC = false, const uint32_t timeout = DEFAULT_TRANSCEIVE_TIMEOUT)
 		{
+			static Time::HighResClock::time_point s_lastRx;
+			
 			// Prepare values for BitFramingReg
 			uint8_t txLastBits = validBits ? *validBits : 0;
 			uint8_t bitFraming = (rxAlign << 4) + txLastBits;		// RxAlign = BitFramingReg[6..4]. TxLastBits = BitFramingReg[2..0]
@@ -459,6 +461,7 @@ namespace STM32T::RFID
 			
 			if (command == Cmd::Transceive)
 			{
+				Time::HighResClock::sleep_after(s_lastRx, FDT_RX);
 				SetBits(Reg::BitFraming, 0x80);						// StartSend=1, transmission of data starts
 				
 				const uint32_t start = HAL_GetTick();
@@ -482,6 +485,10 @@ namespace STM32T::RFID
 			do
 			{
 				uint8_t n = Read(Reg::ComIrq);		// ComIrqReg[7..0] bits are: Set1 TxIRq RxIRq IdleIRq HiAlertIRq LoAlertIRq ErrIRq TimerIRq
+				
+				if (n & 0x20)	// RxIRq
+					s_lastRx = Time::HighResClock::now();
+				
 				if (n & waitIRq)					// One of the interrupts that signal success has been set.
 				{
 					completed = true;
@@ -1092,7 +1099,7 @@ namespace STM32T::RFID
 								return;
 							
 							ats.Log();
-							Time::HighResClock::sleep_for(ats.SFGT());
+							Time::sleep_for<Time::HighResClock>(ats.SFGT());
 							
 							const uint8_t ds = ats.DS(), dr = ats.DR();
 							if (p_pcd->PICC_PPS(ds || dr ? std::make_optional(0) : std::nullopt) != MFRC522::Status::OK)
