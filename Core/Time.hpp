@@ -380,15 +380,11 @@ namespace STM32T::Time
 		static time_point now() { return time_point(duration(HAL_GetTick())); }
 		
 		/**
-		* @brief Similar to `std::this_thread::sleep_for`.
-		*
 		* Can create very short or very long delays with relative accuracy.
 		*/
 		template <class Rep, class Period>
-		static void sleep_for(const std::chrono::duration<Rep, Period> sleep_duration)
+		static void sleep_after(const time_point start, const std::chrono::duration<Rep, Period> sleep_duration)
 		{
-			const auto start = now();
-			
 			if (sleep_duration <= std::chrono::duration<Rep, Period>::zero())
 				return;
 			
@@ -434,13 +430,11 @@ namespace STM32T::Time
 		
 		static time_point now() { return time_point(duration(GetCycle())); }
 		
-		/// @copydoc TickClock::sleep_for
-		/// @note The performance of this function is very slightly worse than the `Delay_xx()` functions for very small delays (~1μs).
+		/// @copydoc TickClock::sleep_after
+		/// @note The performance of this function is very slightly worse than the `WaitAfter_xx()` functions for very small delays (~1μs).
 		template <class Rep, class Period>
-		static void sleep_for(const std::chrono::duration<Rep, Period> sleep_duration)
+		static void sleep_after(const time_point start, const std::chrono::duration<Rep, Period> sleep_duration)
 		{
-			const auto start = now();
-			
 			if (sleep_duration <= std::chrono::duration<Rep, Period>::zero())
 				return;
 			
@@ -608,12 +602,10 @@ namespace STM32T::Time
 			#endif	// RTC_SSR_SS
 		}
 		
-		/// @copydoc TickClock::sleep_for
+		/// @copydoc TickClock::sleep_after
 		template <class Rep, class Period>
-		static void sleep_for(const std::chrono::duration<Rep, Period> sleep_duration)
+		static void sleep_after(const time_point start, const std::chrono::duration<Rep, Period> sleep_duration)
 		{
-			const auto start = now();
-			
 			if (sleep_duration <= std::chrono::duration<Rep, Period>::zero())
 				return;
 			
@@ -628,6 +620,17 @@ namespace STM32T::Time
 		
 	};
 	#endif	// defined(HAL_RTC_MODULE_ENABLED)
+	
+	/**
+	* @brief Similar to `std::this_thread::sleep_for`.
+	*
+	* Can create very short or very long delays with relative accuracy.
+	*/
+	template <class Clock, class Rep, class Period>
+	static void sleep_for(const std::chrono::duration<Rep, Period> sleep_duration)
+	{
+		Clock::template sleep_after<Rep, Period>(Clock::now(), sleep_duration);
+	}
 	
 	template <typename TIME_T = cycle_t>
 	class Filter
