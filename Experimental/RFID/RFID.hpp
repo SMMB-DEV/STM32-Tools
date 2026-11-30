@@ -8,9 +8,9 @@
 #include "../../IO.hpp"
 #include "../../Log.hpp"
 #include "../../EDAC.hpp"
-#include "../../Core/span.hpp"
 
 #include <optional>
+#include <span>
 
 
 

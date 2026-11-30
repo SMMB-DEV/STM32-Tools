@@ -3,7 +3,6 @@
 #pragma once
 
 #include "../Core/strv.hpp"
-#include "../Core/span.hpp"
 #include "../IO.hpp"
 #include "../Log.hpp"
 #include "../Core/Adapters.hpp"
@@ -11,6 +10,7 @@
 #include <numeric>	// std::accumulate
 #include <cassert>
 #include <bit>		// byteswap
+#include <span>
 
 
 

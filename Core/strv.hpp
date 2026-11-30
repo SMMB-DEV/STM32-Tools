@@ -78,6 +78,8 @@ namespace STM32T
 		using base::remove_suffix;
 		
 		using base::compare;
+		using base::starts_with;
+		using base::ends_with;
 		using base::find;
 		using base::rfind;
 		using base::find_first_not_of;
@@ -89,18 +91,6 @@ namespace STM32T
 		constexpr bstrv(const std::basic_string<CharT, Traits>& str) : bstrv(base(str)) {}
 			
 		constexpr bstrv substr(size_type pos, size_type count = npos) const { return base::substr(pos, count); }
-		
-		constexpr bool starts_with(base sv) const noexcept { return base(data(), std::min(size(), sv.size())) == sv; }
-		constexpr bool starts_with(CharT ch) const noexcept { return !empty() && Traits::eq(front(), ch); }
-		constexpr bool starts_with(const CharT *s) const { return starts_with(base(s)); }
-		
-		constexpr bool ends_with(base sv) const noexcept { return size() >= sv.size() && compare(size() - sv.size(), npos, sv) == 0; }
-		constexpr bool ends_with(CharT ch) const noexcept { return !empty() && Traits::eq(back(), ch); }
-		constexpr bool ends_with(const CharT *s) const { return ends_with(base(s)); }
-		
-		constexpr bool contains(base sv) const noexcept { return find(sv) != npos; }
-		constexpr bool contains(CharT c) const noexcept { return find(c) != npos; }
-		constexpr bool contains(const CharT *s) const { return find(s) != npos; }
 		
 		constexpr bool rcontains(base sv) const noexcept { return rfind(sv) != npos; }
 		constexpr bool rcontains(CharT c) const noexcept { return rfind(c) != npos; }

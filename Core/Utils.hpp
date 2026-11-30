@@ -1,7 +1,6 @@
 /**
 * @file
 * @brief Contains utility classes and generic helper functions and macros. It must always be independent of other files in the framework.
-* Also backports a small portion of the std namespace.
 */
 
 #pragma once
@@ -14,71 +13,16 @@
 #include <cstdio>
 #include <memory>		// pointer_traits
 #include <bit>			// byteswap
+#include <algorithm>
 
 
+
+#if __cplusplus < 202302L
+#error "Minimum C++ standard is C++23!"
+#endif	// __cplusplus < 202302L
 
 /// @todo Will be used as the default UART transmit timeout in different modules.
 #define STM32T_UART_TX_TIMEOUT		1000
-
-#define PRAGMA(x)	_Pragma(#x)
-#define NO_WARN(warning, ...) \
-PRAGMA(GCC diagnostic push) \
-PRAGMA(GCC diagnostic ignored warning) \
-__VA_ARGS__ \
-PRAGMA(GCC diagnostic pop)
-
-#if __cplusplus < 202002L
-#define WCPP20EXT(...)				NO_WARN("-Wc++20-extensions", __VA_ARGS__)
-#else
-#define WCPP20EXT(warning, ...)		__VA_ARGS__
-#warning "Using WCPP20EXT might not be necessary."
-#endif	// __cplusplus < 202002L
-
-#if __cplusplus < 202302L
-#define WCPP23EXT(...)				NO_WARN("-Wc++23-extensions", __VA_ARGS__)
-#else
-#define WCPP23EXT(warning, ...)		__VA_ARGS__
-#warning "Using WCPP23EXT might not be necessary."
-#endif	// __cplusplus < 202302L
-
-namespace std
-{
-	#if __cplusplus < 202002L
-	template <class Ptr>
-	constexpr auto to_address(const Ptr& p) noexcept { return std::pointer_traits<Ptr>::to_address(p); }
-	template <class T>
-	constexpr T* to_address(T* p) noexcept { return p; }
-	
-	template<class T>
-	struct type_identity { using type = T; };
-	template< class T >
-	using type_identity_t = typename type_identity<T>::type;
-	
-	template<class T>
-	struct remove_cvref { using type = std::remove_cv_t<std::remove_reference_t<T>>; };
-
-	template< class T >
-	using remove_cvref_t = typename remove_cvref<T>::type;
-	#endif	// __cplusplus < 202002L
-
-	#if __cplusplus < 202302L
-	template<typename T>
-	constexpr T byteswap(T value) noexcept
-	{
-		static_assert(std::is_integral_v<T>);
-		static_assert(std::has_unique_object_representations_v<T>, "T may not have padding bits");
-		
-		union
-		{
-			uint8_t arr[sizeof(T)];
-			T val;
-		} _t{.val = value};
-		
-		std::reverse(std::begin(_t.arr), std::end(_t.arr));
-		return _t.val;
-	}
-	#endif	// __cplusplus < 202302L
-}
 
 
 
@@ -160,8 +104,7 @@ namespace STM32T
 		
 		constexpr char H2C(const uint8_t x)
 		{
-			WCPP23EXT(static constexpr char CHARS[16] = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F' };)
-			
+			static constexpr char CHARS[16] = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F' };
 			return CHARS[x & 0x0F];
 		}
 		
@@ -192,13 +135,13 @@ namespace STM32T
 		*/
 		constexpr uint8_t C2H(uint8_t ch)
 		{
-			WCPP23EXT(static constexpr uint8_t HEX[] =	// static variable in constexpr function
+			static constexpr uint8_t HEX[] =	// static variable in constexpr function
 			{
 				0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,	// 48 - 63
 				0xFF, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,	// 64 - 79
 				0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,	// 80 - 95
 				0xFF, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,	// 96 - 111
-			};)
+			};
 			
 			ch -= 48;
 			
@@ -599,13 +542,13 @@ namespace STM32T
 			volatile ClampedInt& operator--() volatile	// prefix
 			{
 				if constexpr (IS_UNLIMITED)
-					m_val--;
+					m_val = m_val - 1;
 				else
 				{
 					if (m_val <= MIN)
 						m_val = MAX;
 					else
-						m_val--;
+						m_val = m_val - 1;
 				}
 				
 				return *this;
@@ -616,13 +559,13 @@ namespace STM32T
 				ClampedInt val = *this;
 				
 				if constexpr (IS_UNLIMITED)
-					m_val++;
+					m_val = m_val + 1;
 				else
 				{
 					if (m_val >= MAX)
 						m_val = MIN;
 					else
-						m_val++;
+						m_val = m_val + 1;
 				}
 				
 				return val;
@@ -919,7 +862,7 @@ namespace STM32T
 				if (m_val >= m_max)
 					m_val = m_min;
 				else
-					m_val++;
+					m_val = m_val + 1;
 				
 				return *this;
 			}
@@ -929,7 +872,7 @@ namespace STM32T
 				if (m_val <= m_min)
 					m_val = m_max;
 				else
-					m_val--;
+					m_val = m_val - 1;
 				
 				return *this;
 			}
@@ -941,7 +884,7 @@ namespace STM32T
 				if (m_val >= m_max)
 					m_val = m_min;
 				else
-					m_val++;
+					m_val = m_val + 1;
 				
 				return val;
 			}
@@ -953,7 +896,7 @@ namespace STM32T
 				if (m_val <= m_min)
 					m_val = m_max;
 				else
-					m_val--;
+					m_val = m_val - 1;
 				
 				return val;
 			}

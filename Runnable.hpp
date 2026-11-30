@@ -27,7 +27,7 @@ namespace STM32T
 		static constexpr Log::Logger LG = Log::g_defaultLogger.Clone(Log::Level::None, "Runnable"sv);
 		#endif
 		
-		static inline std::vector<Runnable> s_list;
+		static std::vector<Runnable> s_list;
 		static inline size_t s_lastIndex = 0;
 		
 	public:
@@ -139,4 +139,6 @@ namespace STM32T
 			while (s_lastIndex < s_list.size());
 		}
 	};
+	
+	inline std::vector<Runnable> Runnable::s_list;	// todo: why can't be inside class?
 }
