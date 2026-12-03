@@ -79,13 +79,41 @@ namespace STM32T
 		* @param delay The delay function to use for @p time
 		*/
 		template<typename TIME = Time::tick_t>
-		void Pulse(const TIME time, bool state = true, Time::DelayFuncPtr<TIME> delay = HAL_Delay)
+		void Pulse(const std::type_identity_t<TIME> time, bool state = true, Time::DelayFuncPtr<TIME> delay = HAL_Delay)
 		{
-			static_assert(is_int_v<TIME>);
-			
 			Set(state);
 			delay(time);
 			Set(!state);
+		}
+		
+		template<auto TICK = &HAL_GetTick, typename TIME = decltype(TICK())>
+		void Tone(const std::type_identity_t<TIME> dur, const uint16_t freq = 2200)
+		{
+			const TIME start = TICK();
+			
+			if (!freq)	// just a delay
+			{
+				while (TICK() - start < dur);
+				return;
+			}
+			
+			using per = Time::HighResClock::duration::period;
+			using rep = Time::HighResClock::duration::rep;
+			static_assert(per::num == 1);
+			
+			const Time::HighResClock::duration halfPeriod(rep(per::den / 2) / freq);
+			auto tp = Time::HighResClock::now();
+			
+			while (TICK() - start < dur)
+			{
+				Toggle();		// Generally faster than Set(). Also preserves the initial state of the pin.
+				Time::HighResClock::sleep_after(tp, halfPeriod);
+				tp += halfPeriod;
+				
+				Toggle();
+				Time::HighResClock::sleep_after(tp, halfPeriod);
+				tp += halfPeriod;
+			}
 		}
 		
 		template<typename TIME = uint32_t>
@@ -181,13 +209,13 @@ namespace STM32T
 		const uint16_t c_pin;
 		bool active_low;
 		
-		IO(const IO& other) = default;
-		IO(IO&& other) = default;
-		
 		IO(GPIO_TypeDef* const Port, const uint16_t Pin, const bool active_low = false) : cp_port(Port), c_pin(Pin), active_low(active_low)
 		{
 			assert_param(IS_GPIO_PIN(c_pin));
 		}
+		
+		IO(const IO& other) = default;
+		IO(IO&& other) = default;
 		
 		static IO None(bool active_low = false)
 		{
@@ -479,5 +507,50 @@ namespace STM32T
 		
 		ScopeIO(IO io) : m_io(io) { m_io.Set(); }
 		~ScopeIO() { m_io.Reset(); }
+	};
+	
+	/// For passive buzzers
+	class Buzzer : public IO
+	{
+		using base = IO;
+		
+		template<auto TICK = &HAL_GetTick, typename TIME = decltype(TICK())>
+		void Play(std::initializer_list<std::pair<TIME, uint16_t>> tunes)
+		{
+			for (auto tune : tunes)
+				Tone<TICK, TIME>(tune.first, tune.second);
+		}
+		
+	public:
+		using base::base;
+		
+		// Outcomes
+		void Success() { Play({ {60, 2000}, {40, 0}, {100, 2700} }); }
+		void TaskComplete() { Play({ {80, 2700}, {80, 0}, {250, 2700} }); }
+		void Error() { Play({ {120, 2000}, {80, 0}, {300, 2000} }); }
+		void Failure() { Play({ {600, 1600} }); }
+		void Timeout() { Play({ {100, 2400}, {100, 0}, {100, 2400}, {100, 0}, {300, 2000} }); }
+		void Duplicate() { Play({ {50, 2400}, {50, 0}, {50, 2400} }); }
+		void NotFound() { Play({ {60, 2400}, {40, 0}, {200, 2000} }); }
+		void InvalidInput() { Play({ {150, 2000} }); }
+		void AccessDenied() { Play({ {100, 2000}, {60, 0}, {100, 2000}, {60, 0}, {100, 2000} }); }
+		
+		// Interaction
+		void KeyClick() { Play({ {8, 2700} }); }
+		void Acknowledge() { Play({ {40, 2700} }); }
+		void ConfirmNeeded() { Play({ {100, 2400}, {60, 0}, {100, 2700}, {300, 0}, {100, 2400}, {60, 0}, {100, 2700} }); }
+		void Cancel() { Play({ {60, 2400}, {40, 0}, {60, 2000} }); }
+		void Busy() { Play({ {250, 2000}, {250, 0}, {250, 2000} }); }
+		void Notification() { Play({ {80, 2700}, {40, 0}, {80, 2400} }); }
+		
+		// System
+		void Startup() { Play({ {80, 2000}, {40, 0}, {80, 2400}, {40, 0}, {160, 2700} }); }
+		void Shutdown() { Play({ {80, 2700}, {40, 0}, {80, 2400}, {40, 0}, {160, 2000} }); }
+		void Ready() { Play({ {200, 2700} }); }
+		void Connected() { Play({ {40, 2400}, {20, 0}, {40, 2700} }); }
+		void Disconnected() { Play({ {40, 2700}, {20, 0}, {40, 2400} }); }
+		void Warning() { Play({ {400, 2400}, {200, 0}, {400, 2400} }); }
+		void CriticalAlarm() { Play({ {150, 2700}, {100, 0}, {150, 2700}, {100, 0}, {150, 2700}, {600, 0} }); }
+		void LowBattery() { Play({ {60, 2000}, {500, 0}, {60, 2000} }); }
 	};
 }
