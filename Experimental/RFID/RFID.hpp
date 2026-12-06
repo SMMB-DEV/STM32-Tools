@@ -1,6 +1,6 @@
 /**
 * @file
-* Add RFID.cpp to yout project.
+* @important Add RFID.cpp to your project.
 */
 
 #pragma once
@@ -11,6 +11,7 @@
 
 #include <optional>
 #include <span>
+#include <variant>
 
 
 
@@ -569,6 +570,7 @@ namespace STM32T::RFID
 		{
 			uint8_t bufferSize = sizeof(*atqa);
 			
+			ClearBits(Reg::Status2, 0x08);				// MFCrypto1On
 			ClearBits(Reg::Coll, 0x80);					// ValuesAfterColl=1 => Bits received after collision are cleared.
 			uint8_t validBits = 7;						// Short frame (7 bits)
 			const Status status = Transceive({&command, 1u}, false, reinterpret_cast<uint8_t *>(&atqa), &bufferSize, false, &validBits);
@@ -637,7 +639,8 @@ namespace STM32T::RFID
 				return Status::INVALID;
 			
 			// Prepare MFRC522
-			ClearBits(Reg::Coll, 0x80);		// ValuesAfterColl=1 => Bits received after collision are cleared.
+			ClearBits(Reg::Status2, 0x08);		// MFCrypto1On
+			ClearBits(Reg::Coll, 0x80);			// ValuesAfterColl=1 => Bits received after collision are cleared.
 			
 			// Repeat Cascade Level loop until we have a complete UID.
 			uidComplete = false;
@@ -822,6 +825,7 @@ namespace STM32T::RFID
 		static constexpr size_t SELF_TEST_RESULT_SIZE = 64;
 		
 		MFRC522(SPI_HandleTypeDef *spi, IO cs) : p_spi(spi), m_cs(cs) {}
+		~MFRC522() {}
 		
 		void Init()
 		{
@@ -885,7 +889,7 @@ namespace STM32T::RFID
 			MF_DFL,
 			MF_DUOX_2K, MF_DUOX_4K, MF_DUOX_8K, MF_DUOX_16K,
 			MF_MINI,
-			NTAG213, NTAG215, NTAG216,
+			NTAG213, NTAG215, NTAG216, NTAG2xx,
 			NTAG_I2C_PL,
 			NTAG4xx,
 			NTAG_X_DNA,
@@ -896,7 +900,8 @@ namespace STM32T::RFID
 		friend class STM32T::RFID::PCD;
 		friend class STM32T::RFID::MFClassic;
 		
-		struct VerInfo { uint8_t vendorId, type, subType, majorVersion, minorVersion, storageSize, protocol; };
+		struct VerInfoL3 { uint8_t vendorId, type, subType, majorVersion, minorVersion, storageSize, protocol; };
+		struct VerInfo { uint8_t vendorId, type, subType, majorVersion, minorVersion, storageSize, protocol; };	// todo: update
 		
 		PCD *p_pcd;
 		uint16_t m_atqa;
@@ -911,7 +916,7 @@ namespace STM32T::RFID
 		
 		PICC(PCD *pcd) : p_pcd(pcd) {}
 		
-		std::optional<VerInfo> NXP_GET_VERSION_L3()
+		std::optional<VerInfoL3> NXP_GET_VERSION_L3()
 		{
 			uint8_t buf[10] = { 0x60 }, len = sizeof(buf);
 			
@@ -922,7 +927,7 @@ namespace STM32T::RFID
 			if (len != sizeof(buf) || buf[0] != 0x00 || buf[7] != 0x03)
 				return std::nullopt;
 			
-			VerInfo info;
+			VerInfoL3 info;
 			memcpy(&info, buf + 1, sizeof(info));
 			
 			return std::move(info);
@@ -979,13 +984,13 @@ namespace STM32T::RFID
 		* Determines whether the PICC supports ISO 14443-4 based on the SAK.
 		* @note Some PICCs support ISO 14443-4 despite the SAK not showing it.
 		*/
-		constexpr bool isISO_14443_4() const { return m_sak & b6; }
+		[[gnu::pure, gnu::always_inline]] constexpr bool isISO_14443_4() const { return m_sak & b6; }
 		
-		std::span<const uint8_t> id() const { return {m_id, size_t(m_idLen)}; }
+		[[gnu::pure, gnu::always_inline]] std::span<const uint8_t> id() const { return {m_id, size_t(m_idLen)}; }
 		
-		uint8_t sak() const { return m_sak; }
+		[[gnu::pure, gnu::always_inline]] uint8_t sak() const { return m_sak; }
 		
-		Type type() const { return m_type; }
+		[[gnu::pure, gnu::always_inline]] Type type() const { return m_type; }
 		
 		/**
 		* Based on NXP AN10833 Fig. 1. Sets the type of the PICC. It can only be called once after the PICC is selected.
@@ -1250,12 +1255,15 @@ namespace STM32T::RFID
 													case 0x0F:	m_type = Type::NTAG213; break;
 													case 0x11:	m_type = Type::NTAG215; break;
 													case 0x13:	m_type = Type::NTAG216; break;
+													default:	m_type = Type::NTAG2xx;
 												}
 												
 												break;
 											}
 											
 											case 0x05:	m_type = Type::NTAG_I2C_PL; break;
+											
+											default:	m_type = Type::NTAG2xx;
 										}
 										
 										break;
@@ -1277,7 +1285,8 @@ namespace STM32T::RFID
 	
 	/**
 	* MIFARE Classic access bits
-	* @retval	0b000x'000y'000z	x = (@p n & 0b100) >> 2, y = (@p n & 0b010) >> 1, z = @p n & 0b001
+	* @param	n							Three access bits: 0b(C2)(C1)(C0)
+	* @retval	0b000(C2)'000(C1)'000(C0)	C2 = (@p n & 0b100) >> 2, C1 = (@p n & 0b010) >> 1, C0 = @p n & 0b001
 	*/
 	constexpr uint16_t operator"" _mfca(unsigned long long n) noexcept { return (n & 0b001) | ((n & 0b010) << 3) | ((n & 0b100) << 6); }
 	
@@ -1286,43 +1295,57 @@ namespace STM32T::RFID
 	{
 		friend class STM32T::RFID::PICC;
 		
-		//enum class Cmd : uint8_t {  };
-		
 		PICC *p_picc;
 		uint8_t m_authSector = 0xFF;
 		
 		MFClassic(PICC *picc) : p_picc(picc) {}
 		
 	public:
+		static constexpr size_t KEY_SIZE = 6;		///< Size of the keys (A or B)
+		
+		using key_t = std::span<const uint8_t, KEY_SIZE>;
+		
+		/// The default key used for authentication if a key isn't provided.
+		static constexpr std::array<const uint8_t, KEY_SIZE> DEFAULT_KEY = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+		
 		/// Represents an authenticated sector
 		class Sector
 		{
+		public:
+			static constexpr size_t BLOCK_SIZE = 16;	///< Size of each memory block
+			
+			using block_read_t = std::span<uint8_t, BLOCK_SIZE + 2>;
+			using block_write_t = std::span<const uint8_t, BLOCK_SIZE>;
+			
+		private:
 			friend class STM32T::RFID::MFClassic;
 			
 			static constexpr uint8_t ACK = 0x0A;
 			
 			MFClassic *const cp_mfc;
-			uint32_t m_bits;	///< Bytes: D1, D0, C3, C2, C1, C3n, C2n, C1n
+			SharedArray<uint32_t> m_bits = {.val = 0x00FF'F000};	///< Nibbles: D1, D0, C3, C2, C1, C3n, C2n, C1n
 			const uint8_t c_base;
-			const bool c_keyB;
+			const bool c_isKeyB;
 			
 			/**
 			* Access bits for a block
 			* @param	b					[0:3] even for big sectors
 			* @retval	0b000x'000y'000z	x = C3, y = C2, z = C1
 			*/
-			[[gnu::pure]] constexpr uint16_t C(uint8_t b) const { return m_bits >> (b + 12) & 0b111_mfca; }
+			[[gnu::pure]] constexpr uint16_t C(uint8_t b) const { return m_bits.val >> (b + 12) & 0b111_mfca; }
 			
-			constexpr bool validate() const { return (~m_bits & 0xFFFu) == (m_bits >> 12 & 0xFFFu); }
+			constexpr bool validate() const { return (~m_bits.val & 0xFFFu) == (m_bits.val >> 12 & 0xFFFu); }
 			
 			/**
-			* @param	data				Must be at least 4 bytes long.
+			* @param	data	Must be at least 4 bytes long.
 			*/
-			Sector(MFClassic *mfc, uint8_t base, bool keyB) : cp_mfc(mfc), c_base(base), c_keyB(keyB) {}\
+			Sector(MFClassic *mfc, uint8_t base, bool keyB) : cp_mfc(mfc), c_base(base), c_isKeyB(keyB) {}
 			
-			// Write, Increment, Decrement, Restore, Transfer
+			void Refresh(const uint8_t *buf) { std::memcpy(m_bits.arr, buf + KEY_SIZE, sizeof(m_bits)); }
+			
+			/// Write, Increment, Decrement, Restore
 			template <bool W>
-			bool WIDRT(uint8_t command, uint8_t block, std::span<const uint8_t, W ? 16 : 4> data)
+			bool WIDR(uint8_t command, uint8_t block, std::span<const uint8_t, W ? BLOCK_SIZE : 4> data)
 			{
 				if (block >= BlockCount())
 					return false;
@@ -1337,7 +1360,7 @@ namespace STM32T::RFID
 				validBits = 0;
 				stat = cp_mfc->p_picc->p_pcd->Transceive({cmd, data.size() + 2u}, true, cmd, &len, false, &validBits, 0, W ? 11 : 6);	// 10.059/5.059 ms
 				
-				if (!W)
+				if constexpr (!W)
 				{
 					if (stat != PCD::Status::TIMEOUT)
 					return false;
@@ -1349,46 +1372,74 @@ namespace STM32T::RFID
 			}
 			
 		public:
-			/**
-			* Reads the sector trailer block and updates access conditions.
-			*/
+			/// Reads the sector trailer block and updates access conditions.
 			bool Refresh()
 			{
-				uint8_t data[18];
-				if (Read(BlockCount() - 1, data))
-				{
-					m_bits = pack_le<uint32_t>(data + 6);
-					return true;
-				}
-				
-				return false;
+				uint8_t buf[BLOCK_SIZE + 2];
+				return Read(BlockCount() - 1, buf);
 			}
 			
-			constexpr bool canReadA() const { return canReadA(c_keyB); }
-			constexpr bool canWriteA() const { return canWriteA(c_keyB); }
-			constexpr bool canReadB() const { return canReadB(c_keyB); }
-			constexpr bool canWriteB() const { return canWriteB(c_keyB); }
-			constexpr bool canReadAccessBits() const { return canReadAccessBits(c_keyB); }
-			
-			constexpr bool canWriteAccessBits() const { return canWriteAccessBits(c_keyB); }
+			/**
+			* Writes to the sector trailer block and updates the keys and the access conditions on the PICC.
+			* The ModifyC() function doesn't take effect until this function is called.
+			* @note If any key isn't provided, the DEFAULT_KEY is used.
+			*/
+			bool Update(key_t keyA = DEFAULT_KEY, key_t keyB = DEFAULT_KEY)
+			{
+				uint8_t buf[BLOCK_SIZE];
+				
+				std::memcpy(buf, keyA.data(), keyA.size());
+				std::memcpy(buf + keyA.size(), m_bits.arr, 4);
+				std::memcpy(buf + keyA.size() + 4, keyB.data(), keyB.size());
+				
+				return Write(BlockCount() - 1, buf);
+			}
 			
 			/**
-			* @param	b	[0:2] or [0:14]: The block number in the sector
+			* Modifies the access condition for a block or blocks. You can call this function to modify the access bits for multiple blocks
+			* and then persist the changes via a call to Update().
+			* @param	b		[0:3] or [0:15]: The block number in the sector
+			* @param	c		The access bits for the block in the format provided by the STM32T::RFID::operator""_mfca.
+			*/
+			bool ModifyC(uint8_t b, uint16_t c)
+			{
+				if (b >= BlockCount())
+					return false;
+				
+				if (c_base >= 128)
+					b /= 5;
+				
+				const uint32_t mask = (0b111_mfca << 12 | 0b111_mfca) << b, val = (c << 12 | (~c & 0x0FFF)) << b;
+				m_bits.val = (val & mask) | (m_bits.val & ~mask);
+				
+				return true;
+			}
+			
+			constexpr bool canReadA() const { return canReadA(c_isKeyB); }
+			constexpr bool canWriteA() const { return canWriteA(c_isKeyB); }
+			constexpr bool canReadB() const { return canReadB(c_isKeyB); }
+			constexpr bool canWriteB() const { return canWriteB(c_isKeyB); }
+			constexpr bool canReadAccessBits() const { return canReadAccessBits(c_isKeyB); }
+			
+			constexpr bool canWriteAccessBits() const { return canWriteAccessBits(c_isKeyB); }
+			
+			/**
+			* @param	b				[0:2] or [0:14]: The block number in the sector
 			* @note For sectors with more than 4 blocks, the access conditions are the same for groups of 5 blocks (0:4, 5:9, 10:14).
 			*/
-			constexpr bool canReadBlock(uint8_t b) const { return canReadBlock(b, c_keyB); }
+			constexpr bool canReadBlock(uint8_t b) const { return canReadBlock(b, c_isKeyB); }
 			
 			/// @copydetails canReadBlock
-			constexpr bool canWriteBlock(uint8_t b) const { return canWriteBlock(b, c_keyB); }
+			constexpr bool canWriteBlock(uint8_t b) const { return canWriteBlock(b, c_isKeyB); }
 			
 			/// @copydetails canReadBlock
-			constexpr bool canIncBlock(uint8_t b) const { return canIncBlock(b, c_keyB); }
+			constexpr bool canIncBlock(uint8_t b) const { return canIncBlock(b, c_isKeyB); }
 			
 			/**
 			* Decrement, Transfer, Restore
 			* @copydetails canReadBlock
 			*/
-			constexpr bool canDTRBlock(uint8_t b) const { return canDTRBlock(b, c_keyB); }
+			constexpr bool canDTRBlock(uint8_t b) const { return canDTRBlock(b, c_isKeyB); }
 			
 			
 			
@@ -1531,10 +1582,11 @@ namespace STM32T::RFID
 			
 			/**
 			* @param		block		The block number [0:3] or [0:15]
-			* @param[out]	data		Must be at least 18 bytes long. The first 16 bytes will be the block data.
+			* @param[out]	data		Must be at least `BLOCK_SIZE + 2` bytes long. The first `BLOCK_SIZE` bytes will be the block data.
 			* @note @p data will always be modified, even if the return value is @c false .
+			* @note Autoamtically refreshes the access conditions if the block being read is the sector trailer.
 			*/
-			bool Read(uint8_t block, std::span<uint8_t, 18> data) const
+			bool Read(uint8_t block, block_read_t data)
 			{
 				if (block >= BlockCount())
 					return false;
@@ -1542,10 +1594,18 @@ namespace STM32T::RFID
 				data[0] = 0x30;
 				data[1] = c_base + block;
 				
-				uint8_t len = 18;
+				uint8_t len = data.size();
 				const auto stat = cp_mfc->p_picc->p_pcd->Transceive(data.first(4), true, data.data(), &len, true, nullptr, 0, 7);	// 6.548 ms
 				
-				return stat == PCD::Status::OK && len == 18;
+				if (stat == PCD::Status::OK && len == data.size())
+				{
+					if (block == BlockCount() - 1)
+						Refresh(data.data());
+					
+					return true;
+				}
+				
+				return false;
 			}
 			
 			/**
@@ -1553,24 +1613,16 @@ namespace STM32T::RFID
 			* @param		data		Must be at least 16 bytes long.
 			* @attention Be carefrul when writing to the sector trailer block (`BlockCount() - 1`) as writing an invalid value will block the whole sector.
 			*/
-			bool Write(uint8_t block, std::span<const uint8_t, 16> data) { return WIDRT<true>(0xA0, block, data); }
-			
-			/**
-			* @brief Creates a value block with the address of `FirstBlock() + block`. Overwrites any existing value.
-			* @param		block		The block number [0:2] or [0:14]
-			* @param		val			The value to write
-			* @note The Transfer() command can also be used to create a value block by copying another value block.
-			*/
-			bool SetValue(uint8_t block, int32_t val = 0) { return SetValue(block, c_base + block, val); }
+			bool Write(uint8_t block, block_write_t data) { return WIDR<true>(0xA0, block, data); }
 			
 			/**
 			* Creates a value block\. Overwrites any existing value.
 			* @param		block		The block number [0:2] or [0:14]
-			* @param		addr		The address to put in the value block
 			* @param		val			The value to write
+			* @param		addr		The address to put in the value block (`FirstBlock() + @p block` by default)
 			* @note The Transfer() command can also be used to create a value block by copying another value block.
 			*/
-			bool SetValue(uint8_t block, uint8_t addr, int32_t val = 0)
+			bool SetValue(uint8_t block, int32_t val = 0, std::optional<uint8_t> addr = std::nullopt)
 			{
 				if (block >= BlockCount() - 1)
 					return false;
@@ -1588,7 +1640,10 @@ namespace STM32T::RFID
 				data[6] = ~data[2];
 				data[7] = ~data[3];
 				
-				data[12] = data[14] = c_base + block;
+				if (!addr)
+					addr = c_base + block;
+				
+				data[12] = data[14] = *addr;
 				data[13] = data[15] = ~data[12];
 				
 				return Write(block, data);
@@ -1600,12 +1655,12 @@ namespace STM32T::RFID
 			* @param		data		The contents of the block. If not provided, it will be read from the PICC.
 			* @retval		val,addr	A pair of the stored value and stored address
 			*/
-			constexpr std::optional<std::pair<int32_t, uint8_t>> GetValue(uint8_t block, std::optional<std::span<const uint8_t, 16>> data = std::nullopt)
+			constexpr std::optional<std::pair<int32_t, uint8_t>> GetValue(uint8_t block, std::optional<block_write_t> data = std::nullopt)
 			{
 				if (block >= BlockCount() - 1)
 					return std::nullopt;
 				
-				uint8_t _b[18];
+				uint8_t _b[BLOCK_SIZE + 2];
 				const uint8_t *buf = _b;
 				
 				if (!data)
@@ -1632,7 +1687,7 @@ namespace STM32T::RFID
 			*/
 			bool Increment(uint8_t block, int32_t inc)
 			{
-				return WIDRT<false>(0xC1, block, std::span<const uint8_t, 4>{reinterpret_cast<const uint8_t *>(&inc), 4u});
+				return WIDR<false>(0xC1, block, std::span<const uint8_t, 4>{reinterpret_cast<const uint8_t *>(&inc), 4u});
 			}
 			
 			/**
@@ -1641,7 +1696,7 @@ namespace STM32T::RFID
 			*/
 			bool Decrement(uint8_t block, int32_t dec)
 			{
-				return WIDRT<false>(0xC0, block, std::span<const uint8_t, 4>{reinterpret_cast<const uint8_t *>(&dec), 4u});
+				return WIDR<false>(0xC0, block, std::span<const uint8_t, 4>{reinterpret_cast<const uint8_t *>(&dec), 4u});
 			}
 			
 			/**
@@ -1651,7 +1706,7 @@ namespace STM32T::RFID
 			bool Restore(uint8_t block)
 			{
 				uint8_t _buf[4];
-				return WIDRT<false>(0xC2, block, _buf);
+				return WIDR<false>(0xC2, block, _buf);
 			}
 			
 			bool Transfer(uint8_t block)
@@ -1671,11 +1726,7 @@ namespace STM32T::RFID
 		
 		friend class STM32T::RFID::MFClassic::Sector;
 		
-		~MFClassic()
-		{
-			if (m_authSector != 0xFF)
-				;	// todo:
-		}
+		~MFClassic() {}
 		
 		[[gnu::pure]] constexpr size_t BlockCount() const
 		{
@@ -1711,7 +1762,7 @@ namespace STM32T::RFID
 			}
 		}
 		
-		/// @returns The block number of the first block in the sector.
+		/// @returns The block number (address) of the first block in the sector.
 		[[gnu::pure]] constexpr uint8_t SectorBlockNumber(uint8_t sector) const
 		{
 			switch (p_picc->m_type)
@@ -1723,6 +1774,7 @@ namespace STM32T::RFID
 			}
 		}
 		
+		/// @returns The sector number for the provided block address.
 		[[gnu::pure]] constexpr uint8_t BlockSectorNumber(uint8_t block) const
 		{
 			switch (p_picc->m_type)
@@ -1736,12 +1788,12 @@ namespace STM32T::RFID
 		
 		/**
 		* Authenticates the sector that contains @p blockAddr.
-		* @param	key				Must be at least 6 bytes long
-		* @param	useKeyB			If @c true, uses key B for authentication, otherwise uses key A.
+		* @param	key				The key used for authentication
+		* @param	isKeyB			If @c true, @p key is considered to be key B, otherwise key A.
 		* @param	autoRefresh		If @c true, attempts refreshing the sector after authentication.
 		* @note The returned object becomes invalid if another sector is authenticated.
 		*/
-		std::optional<Sector> AuthenticateBlock(uint8_t blockAddr, const uint8_t *key, bool useKeyB, bool autoRefresh)
+		std::optional<Sector> AuthenticateBlock(uint8_t blockAddr, key_t key, bool isKeyB, bool autoRefresh)
 		{
 			if (!p_picc->m_selected)
 			{
@@ -1758,7 +1810,7 @@ namespace STM32T::RFID
 			
 			if (m_authSector != sector)
 			{
-				if (p_picc->p_pcd->Classic_Authenticate(useKeyB, blockAddr, key, p_picc->m_id + p_picc->m_idLen - 4) == PCD::Status::OK)
+				if (p_picc->p_pcd->Classic_Authenticate(isKeyB, blockAddr, key.data(), p_picc->m_id + p_picc->m_idLen - 4) == PCD::Status::OK)
 					m_authSector = sector;
 				else
 				{
@@ -1767,7 +1819,7 @@ namespace STM32T::RFID
 				}
 			}
 			
-			Sector s = Sector(this, SectorBlockNumber(sector), useKeyB);
+			Sector s = Sector(this, SectorBlockNumber(sector), isKeyB);
 			if (autoRefresh && !s.Refresh())
 				return std::nullopt;
 			
@@ -1776,7 +1828,7 @@ namespace STM32T::RFID
 		
 		/// Authenticates a sector.
 		/// @copydetails AuthenticateBlock
-		std::optional<Sector> AuthenticateSector(uint8_t sector, const uint8_t *key, bool useKeyB, bool autoRefresh)
+		std::optional<Sector> AuthenticateSector(uint8_t sector, key_t key, bool isKeyB, bool autoRefresh)
 		{
 			if (!p_picc->m_selected)
 			{
@@ -1791,7 +1843,7 @@ namespace STM32T::RFID
 			
 			if (m_authSector != sector)
 			{
-				if (p_picc->p_pcd->Classic_Authenticate(useKeyB, SectorBlockNumber(sector), key, p_picc->m_id + p_picc->m_idLen - 4) == PCD::Status::OK)
+				if (p_picc->p_pcd->Classic_Authenticate(isKeyB, SectorBlockNumber(sector), key.data(), p_picc->m_id + p_picc->m_idLen - 4) == PCD::Status::OK)
 					m_authSector = sector;
 				else
 				{
@@ -1800,11 +1852,94 @@ namespace STM32T::RFID
 				}
 			}
 			
-			Sector s = Sector(this, SectorBlockNumber(sector), useKeyB);
+			Sector s = Sector(this, SectorBlockNumber(sector), isKeyB);
 			if (autoRefresh && !s.Refresh())
 				return std::nullopt;
 			
 			return std::move(s);
+		}
+		
+		/**
+		* Copies the contents of the PICC to a buffer. The buffer can later be used to copy the contents to another PICC.
+		* For now, only uses one key to read all blocks.
+		* @param	buf				The buffer to copy to
+		* @param	keyA			The value of key A that will be copied into the buffer in its appropriate location
+		* @param	key				The key used for authentication
+		* @param	isKeyB			If @c true, @p key is considered to be key B, otherwise key A.
+		* @attention @p buf must be at least {BlockCount() * Sector::BLOCK_SIZE + 2} bytes long.
+		* @note The buffer might get modified even if the copy fails.
+		* @returns @c true if all blocks including sector trailers were read and copied successfully.
+		*/
+		bool CopyToBuffer(std::span<uint8_t> buf, key_t keyA, key_t key, bool isKeyB)
+		{
+			if (buf.size() < BlockCount() * Sector::BLOCK_SIZE + 2)
+				return false;
+			
+			for (uint8_t s = 0; s < SectorCount(); ++s)
+			{
+				auto sector = AuthenticateSector(s, key, isKeyB, false);
+				if (!sector)
+					return false;
+				
+				uint8_t b = 0;
+				for (; b < sector->BlockCount(); ++b)
+				{
+					if (!sector->Read(b,
+						std::span<uint8_t, Sector::BLOCK_SIZE + 2>(buf.subspan((sector->FirstBlock() + b) * Sector::BLOCK_SIZE, Sector::BLOCK_SIZE + 2))))
+						return false;
+				}
+				
+				// Check access conditions after they've been refreshed by reading the sector trailer.
+				if (!sector->canReadAccessBits() || !sector->canReadB())
+					return false;
+				
+				--b;
+				std::memcpy(&buf[(sector->FirstBlock() + b) * Sector::BLOCK_SIZE], keyA.data(), keyA.size());	// copy key A
+			}
+			
+			return true;
+		}
+		
+		/**
+		* Copies the contents of the buffer to the PICC.
+		* For now, only uses one key to write to all blocks.
+		* @note This operation might modify the keys for all blocks.
+		* @param	buf				The buffer to copy from
+		* @param	key				The key used for authentication
+		* @param	isKeyB			If @c true, @p key is considered to be key B, otherwise key A.
+		* @attention @p buf must be at least {BlockCount() * Sector::BLOCK_SIZE} bytes long.
+		*/
+		bool CopyFromBuffer(std::span<const uint8_t> buf, key_t key, bool isKeyB)
+		{
+			if (buf.size() < BlockCount() * Sector::BLOCK_SIZE)
+				return false;
+			
+			for (int8_t s = SectorCount() - 1; s >= 0; --s)
+			{
+				auto sector = AuthenticateSector(s, key, isKeyB, false);
+				if (!sector || !sector->canWriteA() || !sector->canWriteB() || !sector->canWriteAccessBits())
+					return false;
+				
+				for (uint8_t b = 0; b < sector->BlockCount(); ++b)
+					if (!sector->canWriteBlock(b))
+						return false;
+			}
+			
+			for (uint8_t s = 0; s < SectorCount(); ++s)
+			{
+				auto sector = AuthenticateSector(s, key, isKeyB, false);
+				if (!sector)
+					return false;
+				
+				for (uint8_t b = 0; b < sector->BlockCount(); ++b)
+				{
+					if (!sector->Write(b,
+						std::span<const uint8_t, Sector::BLOCK_SIZE>(buf.subspan((sector->FirstBlock() + b) * Sector::BLOCK_SIZE, Sector::BLOCK_SIZE))))
+						return false;
+				}
+			}
+			
+			return true;
 		}
 	};
 }
