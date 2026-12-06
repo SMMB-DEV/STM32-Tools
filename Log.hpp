@@ -182,16 +182,17 @@ namespace STM32T::Log
 			fflush(stdout);
 	}
 	
-	template <size_t SIZE, size_t COUNT = 1>
+	template <size_t SIZE, bool DOUBLE_BUFFER>
 	struct Buffer
 	{
-		char data[COUNT][SIZE];
+		char data[DOUBLE_BUFFER][SIZE];
 		size_t index = 0;
-		ClampedInt<size_t, 0, COUNT - 1> current = 0;
+		bool second = false;
 	};
 	
-	template <size_t SIZE, size_t COUNT>
-	inline void default_output_buffer(strv data, bool last_chunk, Buffer<SIZE, COUNT> *buf, void (*send)(const char *buf, size_t len))
+	template <size_t SIZE, bool DOUBLE_BUFFER>
+	inline void default_output_buffer(strv data, bool last_chunk, Buffer<SIZE, DOUBLE_BUFFER> *buf,
+		void (*send)(const char *buf, size_t len), bool (*wait)())
 	{
 		// todo: Keep adding to the current buffer after a last chunk if the previous buffer hasn't been completely sent yet.
 		
@@ -199,42 +200,65 @@ namespace STM32T::Log
 		{
 			if (buf->index + data.size() < SIZE)
 			{
-				std::memcpy(buf->data[buf->current] + buf->index, data.data(), data.size());
+				std::memcpy(buf->data[buf->second] + buf->index, data.data(), data.size());
 				buf->index += data.size();
 				
 				if (last_chunk)
 				{
-					send(buf->data[buf->current], buf->index);
+					if constexpr (DOUBLE_BUFFER)
+						if (!wait())
+							return;
+					
+					send(buf->data[buf->second], buf->index);
 					buf->index = 0;
-					buf->current++;
+					buf->second ^= DOUBLE_BUFFER;
 				}
 				
 				return;
 			}
 			
 			const size_t copied = SIZE - buf->index;
-			std::memcpy(buf->data[buf->current] + buf->index, data.data(), copied);
+			std::memcpy(buf->data[buf->second] + buf->index, data.data(), copied);
 			
-			send(buf->data[buf->current], SIZE);
+			if constexpr (DOUBLE_BUFFER)
+				if (!wait())
+					return;
+			
+			send(buf->data[buf->second], SIZE);
 			buf->index = 0;
-			buf->current++;
+			buf->second ^= DOUBLE_BUFFER;
 			data.remove_prefix(copied);
 		}
 		
-		// todo: Send all at once for last_chunk?
-		while (data.size() >= SIZE)
+		while (data.size() > SIZE)
 		{
+			if (!wait())
+				return;
+			
 			send(data.data(), SIZE);
 			data.remove_prefix(SIZE);
 		}
 		
-		if (!last_chunk)
+		if (data.empty())
+			return;
+		
+		if constexpr (!DOUBLE_BUFFER)
+			if (!wait())
+				return;
+		
+		std::memcpy(buf->data[buf->second], data.data(), data.size());
+		
+		if (last_chunk || data.size() == SIZE)
 		{
-			std::memcpy(buf->data[buf->current], data.data(), data.size());
-			buf->index = data.size();
+			if constexpr (DOUBLE_BUFFER)
+				if (!wait())
+					return;
+			
+			send(buf->data[buf->second], data.size());
+			buf->second ^= DOUBLE_BUFFER;
 		}
 		else
-			send(data.data(), data.size());
+			buf->index = data.size();
 	}
 	
 	struct GPIOConfig
@@ -364,19 +388,20 @@ namespace STM32T::Log
 			HAL_UART_Transmit(_g_huart, reinterpret_cast<const uint8_t *>(data.data()), data.size(), HAL_MAX_DELAY);
 	}
 	
+	// todo: Add default_output_uart_it
+	
 	/// Flushes outputs using UART with DMA. @see SetUARTHandle @ingroup predef_log_outputs
+	template <size_t SIZE = 512, bool DOUBLE_BUFFER = false>
 	inline void default_output_uart_dma(strv data, bool last_chunk)
 	{
 		if (!_g_huart)
 			return;
 		
-		static Buffer<1024, 2> s_buf;
+		static Buffer<SIZE, DOUBLE_BUFFER> s_buf;
 		
-		default_output_buffer(data, last_chunk, &s_buf, [](const char *buf, size_t len)
-		{
-			while (HAL_DMA_GetState(_g_huart->hdmatx) == HAL_DMA_STATE_BUSY);
-			HAL_UART_Transmit_DMA(_g_huart, reinterpret_cast<const uint8_t *>(buf), len);
-		});
+		default_output_buffer<SIZE, DOUBLE_BUFFER>(data, last_chunk, &s_buf,
+			[](const char *buf, size_t len) { HAL_UART_Transmit_DMA(_g_huart, reinterpret_cast<const uint8_t *>(buf), len); },
+			[]() { while (HAL_DMA_GetState(_g_huart->hdmatx) == HAL_DMA_STATE_BUSY); return true; });
 	}
 	#endif	// HAL_UART_MODULE_ENABLED
 	
@@ -388,26 +413,30 @@ namespace STM32T::Log
 	
 	#if defined(_STM32T_LOG_OUTPUT_VCP) || defined(_DOXYGEN_)
 	/// Writes to USB VCP only if USB_FS is enabled. @ingroup predef_log_outputs
+	template <uint32_t TIMEOUT = 10>
 	inline void default_output_vcp(strv data, bool last_chunk)
 	{
-		static Buffer<CDC_DATA_FS_MAX_PACKET_SIZE> s_buf;
+		static Buffer<CDC_DATA_FS_MAX_PACKET_SIZE, false> s_buf;
 		
 		default_output_buffer(data, last_chunk, &s_buf, [](const char *buf, size_t len)
+		{
+			const USBD_CDC_HandleTypeDef *const hcdc = (USBD_CDC_HandleTypeDef*)hUsbDeviceFS.pClassData;
+			
+			const uint32_t start = HAL_GetTick();
+			while (hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED
+				&& CDC_Transmit_FS(const_cast<uint8_t *>(reinterpret_cast<const uint8_t *>(buf)), len) == USBD_BUSY
+				&& HAL_GetTick() - start < TIMEOUT);
+		},
+		[]()
 		{
 			const USBD_CDC_HandleTypeDef *const hcdc = (USBD_CDC_HandleTypeDef*)hUsbDeviceFS.pClassData;
 			
 			uint32_t start = HAL_GetTick();
 			while (hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED
 				&& hcdc->TxState
-				&& HAL_GetTick() - start < 10);
+				&& HAL_GetTick() - start < TIMEOUT);
 			
-			if (hcdc->TxState)
-				return;
-			
-			start = HAL_GetTick();
-			while (hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED
-				&& CDC_Transmit_FS(const_cast<uint8_t *>(reinterpret_cast<const uint8_t *>(buf)), len) == USBD_BUSY
-				&& HAL_GetTick() - start < 10);
+			return hcdc->TxState == 0;
 		});
 	}
 	#endif	// _STM32T_LOG_OUTPUT_VCP
@@ -781,7 +810,9 @@ namespace STM32T::Log
 			}
 			
 			const bool none = level == Level::None;
-			dispatch_chunk({fmt, (size_t)(p - fmt)}, none);
+			
+			if (const size_t rem = p - fmt)
+				dispatch_chunk({fmt, rem}, none);
 			
 			if (!none)
 				dispatch_chunk("\n"sv, true);
