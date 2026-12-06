@@ -359,17 +359,18 @@ namespace STM32T
 			app();
 		}
 		
-		template <class T>
+		template <class T, size_t N = sizeof(T)>
 		union SharedArray
 		{
 			static_assert(sizeof(T) > sizeof(uint8_t));
+			static_assert(N >= sizeof(T));
 			
-			uint8_t arr[sizeof(T)];
+			uint8_t arr[N];
 			T val;
 			
-			SharedArray<T>& operator=(const SharedArray<T>& other)
+			SharedArray<T, N>& operator=(const SharedArray<T, N>& other)
 			{
-				val = other.val;
+				std::memcpy(arr, other.arr, N);
 				return *this;
 			}
 		};
