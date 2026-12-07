@@ -45,6 +45,16 @@ namespace STM32T
 	class _IO
 	{
 	public:
+		bool activeLow;
+		[[deprecated("Use activeLow instead.")]] bool &active_low = activeLow;
+		
+		_IO(bool activeLow = false) : activeLow(activeLow) {}
+		_IO(const _IO &other) { activeLow = other.activeLow; }
+		_IO(_IO &&other) { activeLow = other.activeLow; }
+		
+		_IO & operator=(const _IO &other) { activeLow = other.activeLow; return *this; }
+		_IO & operator=(_IO &&other) { activeLow = other.activeLow; return *this; }
+		
 		virtual ~_IO() {}
 		
 		/// @return The input state of the pin.
@@ -205,21 +215,20 @@ namespace STM32T
 		static inline GPIO_TypeDef S_DUMMY_GPIO = {0};
 		
 	public:
-		GPIO_TypeDef *const cp_port;
 		const uint16_t c_pin;
-		bool active_low;
+		GPIO_TypeDef *const cp_port;
 		
-		IO(GPIO_TypeDef* const Port, const uint16_t Pin, const bool active_low = false) : cp_port(Port), c_pin(Pin), active_low(active_low)
+		IO(GPIO_TypeDef* const Port, const uint16_t Pin, const bool activeLow = false) : _IO(activeLow), cp_port(Port), c_pin(Pin)
 		{
 			assert_param(IS_GPIO_PIN(c_pin));
 		}
 		
-		IO(const IO& other) = default;
-		IO(IO&& other) = default;
+		IO(const IO&) = default;
+		IO(IO&&) = default;
 		
-		static IO None(bool active_low = false)
+		static IO None(bool activeLow = false)
 		{
-			return IO(&S_DUMMY_GPIO, GPIO_PIN_0, active_low);
+			return IO(&S_DUMMY_GPIO, GPIO_PIN_0, activeLow);
 		}
 		
 		static IO* NonePtr()
@@ -228,11 +237,11 @@ namespace STM32T
 			return &S_IO;
 		}
 		
-		[[gnu::always_inline]] bool Read() const override { return (cp_port->IDR & c_pin) ? !active_low : active_low; }
+		[[gnu::always_inline]] bool Read() const override { return (cp_port->IDR & c_pin) ? !activeLow : activeLow; }
 		
-		[[gnu::always_inline]] bool Check() const override { return (cp_port->ODR & c_pin) ? !active_low : active_low; }
+		[[gnu::always_inline]] bool Check() const override { return (cp_port->ODR & c_pin) ? !activeLow : activeLow; }
 		
-		[[gnu::always_inline]] void Set(bool state = true) override{ cp_port->BSRR = c_pin << ((active_low ^ state) ? 0 : GPIO_NUMBER); }
+		[[gnu::always_inline]] void Set(bool state = true) override{ cp_port->BSRR = c_pin << ((activeLow ^ state) ? 0 : GPIO_NUMBER); }
 		
 		bool SetCheck(bool state = true) override
 		{
@@ -240,7 +249,7 @@ namespace STM32T
 			if (old == state)
 				return false;
 			
-			cp_port->BSRR = c_pin << ((active_low ^ state) ? 0 : GPIO_NUMBER);
+			cp_port->BSRR = c_pin << ((activeLow ^ state) ? 0 : GPIO_NUMBER);
 			return true;
 		}
 		
@@ -297,16 +306,16 @@ namespace STM32T
 		{
 			friend class _IOs;
 			
-			_IOs &m_ios;
 			const uint8_t c_pin;
+			_IOs &m_ios;
 			
-			PinProxy(_IOs &ios, uint8_t pin_number) : m_ios(ios), c_pin(pin_number) {}
+			PinProxy(_IOs &ios, uint8_t pin_number, bool activeLow) : _IO(activeLow), m_ios(ios), c_pin(pin_number) {}
 			
 		public:
-			bool Read() const override { return m_ios.ReadBit(c_pin); }
-			bool Check() const override { return m_ios.CheckBit(c_pin); }
-			void Set(bool state = true) override { m_ios.SetBit(c_pin, state); }
-			bool SetCheck(bool state = true) override { return m_ios.SetBitCheck(c_pin, state); }
+			bool Read() const override { return activeLow ^ m_ios.ReadBit(c_pin); }
+			bool Check() const override { return activeLow ^ m_ios.CheckBit(c_pin); }
+			void Set(bool state = true) override { m_ios.SetBit(c_pin, activeLow ^ state); }
+			bool SetCheck(bool state = true) override { return m_ios.SetBitCheck(c_pin, activeLow ^ state); }
 			void Toggle() override { m_ios.ToggleBit(c_pin); }
 		};
 		
@@ -314,7 +323,11 @@ namespace STM32T
 		
 		constexpr size_t PinCount() { return COUNT; }
 		
-		PinProxy Proxy(uint8_t pin_number) { return PinProxy(*this, pin_number); }
+		/**
+		* @param		active_low		If @c true, inverts the proxy's polarity in addition to the original pin's polarity in the collection
+		* (double inversion is possible).
+		*/
+		PinProxy Proxy(uint8_t pin_number, bool active_low = false) { return PinProxy(*this, pin_number, active_low); }
 		
 		virtual mask_t Read() const = 0;
 		

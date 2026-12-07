@@ -388,29 +388,9 @@ namespace STM32T::Time
 			if (sleep_duration <= std::chrono::duration<Rep, Period>::zero())
 				return;
 			
-			static_assert(sizeof(rep) < sizeof(uintmax_t));
+			duration d = sleep_duration > duration::max() ? duration::max() : std::chrono::duration_cast<duration>(sleep_duration);
 			
-			using max_duration_t = std::chrono::duration<std::uintmax_t, period>;
-			
-			max_duration_t d = sleep_duration > max_duration_t::max() ? max_duration_t::max() : std::chrono::duration_cast<max_duration_t>(sleep_duration);
-			
-			if (d < sleep_duration && d != max_duration_t::max())
-				++d;
-			
-			static constexpr auto _max = uintmax_t(std::numeric_limits<rep>::max()) + 1;
-			
-			const duration rem(d.count() % _max);
-			
-			for (auto rounds = d.count() / _max; rounds; --rounds)
-			{
-				static constexpr auto _mid = time_point::max().time_since_epoch() / 2;
-				
-				while (now().time_since_epoch() < _mid);
-				while (now().time_since_epoch() >= _mid);
-			}
-			
-			while (now() < start);
-			while (now() - start <= rem);
+			while (now() - start <= d);
 		}
 	};
 	
@@ -430,37 +410,19 @@ namespace STM32T::Time
 		
 		static time_point now() { return time_point(duration(GetCycle())); }
 		
-		/// @copydoc TickClock::sleep_after
-		/// @note The performance of this function is very slightly worse than the `WaitAfter_xx()` functions for very small delays (~1μs).
+		/**
+		* @copydoc TickClock::sleep_after
+		* @note Limited to `UINT32_MAX / STM32T_TIME_CLK / 2` seconds.
+		*/
 		template <class Rep, class Period>
 		static void sleep_after(const time_point start, const std::chrono::duration<Rep, Period> sleep_duration)
 		{
 			if (sleep_duration <= std::chrono::duration<Rep, Period>::zero())
 				return;
 			
-			static_assert(sizeof(rep) < sizeof(uintmax_t));
+			duration d = (sleep_duration > duration::max() / 2) ? duration::max() / 2 : std::chrono::duration_cast<duration>(sleep_duration);
 			
-			using max_duration_t = std::chrono::duration<std::uintmax_t, period>;
-			
-			max_duration_t d = sleep_duration > max_duration_t::max() ? max_duration_t::max() : std::chrono::duration_cast<max_duration_t>(sleep_duration);
-			
-			if (d < sleep_duration && d != max_duration_t::max())
-				++d;
-			
-			static constexpr auto _max = uintmax_t(std::numeric_limits<rep>::max()) + 1;
-			
-			const duration rem(d.count() % _max);
-			
-			for (auto rounds = d.count() / _max; rounds; --rounds)
-			{
-				static constexpr auto _mid = time_point::max().time_since_epoch() / 2;
-				
-				while (now().time_since_epoch() < _mid);
-				while (now().time_since_epoch() >= _mid);
-			}
-			
-			while (now() < start);
-			while (now() - start < rem);
+			while (now() - start < d);
 		}
 	};
 	
@@ -645,7 +607,7 @@ namespace STM32T::Time
 		Filter(TIME_T min_time, TIME_T (* cyc)() = GetCycle) : c_minCyc(min_time), cf_cyc(cyc) {}
 		
 		/**
-		* @retval Duration of the pulse in microseconds or 0 in case of invalid pulse.
+		* @retval	duration,state		A pair of {Duration of the pulse in microseconds or 0 in case of invalid pulse, pulse state (high/low)}
 		*/
 		std::optional<std::pair<TIME_T, bool>> validate(bool state)
 		{

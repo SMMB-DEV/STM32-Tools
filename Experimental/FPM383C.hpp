@@ -16,6 +16,7 @@
 
 namespace STM32T
 {
+	#if defined(HAL_UART_MODULE_ENABLED) or defined(__DOXYGEN__)
 	/**
 	* Usefull for using the HLK-FPM383C fingerprint module. Automatically inserts a delay between commands so you can call methods back to back.
 	* @attention Some commands have been observed to work with the wrong password.
@@ -935,4 +936,5 @@ namespace STM32T
 			return stat;
 		}
 	};
+	#endif	// defined(HAL_UART_MODULE_ENABLED)
 }

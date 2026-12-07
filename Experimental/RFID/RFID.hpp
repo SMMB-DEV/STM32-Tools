@@ -974,8 +974,8 @@ namespace STM32T::RFID
 	public:
 		bool operator==(const PICC &other) const
 		{
-			return p_pcd == other.p_pcd && m_type == other.m_type && m_sak == other.m_sak && m_idLen == other.m_idLen
-				&& memcmp(m_id, other.m_id, m_idLen) == 0;
+			return p_pcd == other.p_pcd && m_type == other.m_type && m_sak == other.m_sak
+				&& m_idLen == other.m_idLen && memcmp(m_id, other.m_id, m_idLen) == 0;
 		}
 		
 		bool operator!=(const PICC &other) const { return !operator==(other); }
@@ -1288,7 +1288,7 @@ namespace STM32T::RFID
 	* @param	n							Three access bits: 0b(C2)(C1)(C0)
 	* @retval	0b000(C2)'000(C1)'000(C0)	C2 = (@p n & 0b100) >> 2, C1 = (@p n & 0b010) >> 1, C0 = @p n & 0b001
 	*/
-	constexpr uint16_t operator"" _mfca(unsigned long long n) noexcept { return (n & 0b001) | ((n & 0b010) << 3) | ((n & 0b100) << 6); }
+	constexpr uint16_t operator""_mfca(unsigned long long n) noexcept { return (n & 0b001) | ((n & 0b010) << 3) | ((n & 0b100) << 6); }
 	
 	/// Handles MIFARE Classic EV1 1K/4K commands
 	class MFClassic
@@ -1419,6 +1419,7 @@ namespace STM32T::RFID
 			constexpr bool canWriteA() const { return canWriteA(c_isKeyB); }
 			constexpr bool canReadB() const { return canReadB(c_isKeyB); }
 			constexpr bool canWriteB() const { return canWriteB(c_isKeyB); }
+			constexpr bool canWriteAB() const { return canWriteAB(c_isKeyB); }
 			constexpr bool canReadAccessBits() const { return canReadAccessBits(c_isKeyB); }
 			
 			constexpr bool canWriteAccessBits() const { return canWriteAccessBits(c_isKeyB); }
@@ -1429,15 +1430,18 @@ namespace STM32T::RFID
 			*/
 			constexpr bool canReadBlock(uint8_t b) const { return canReadBlock(b, c_isKeyB); }
 			
-			/// @copydetails canReadBlock
+			/**
+			* @copydetails canWriteBlock
+			* @note The first block of the first sector is always read-only.
+			*/
 			constexpr bool canWriteBlock(uint8_t b) const { return canWriteBlock(b, c_isKeyB); }
 			
-			/// @copydetails canReadBlock
+			/// @copydetails canWriteBlock
 			constexpr bool canIncBlock(uint8_t b) const { return canIncBlock(b, c_isKeyB); }
 			
 			/**
 			* Decrement, Transfer, Restore
-			* @copydetails canReadBlock
+			* @copydetails canWriteBlock
 			*/
 			constexpr bool canDTRBlock(uint8_t b) const { return canDTRBlock(b, c_isKeyB); }
 			
@@ -1477,7 +1481,13 @@ namespace STM32T::RFID
 			* @copybrief canWriteB
 			* @copydetails canWriteB
 			*/
-			constexpr bool canWriteB(bool keyB) const { return canWriteB(keyB); }
+			constexpr bool canWriteB(bool keyB) const { return canWriteA(keyB); }
+			
+			/**
+			* @copybrief canWriteAB
+			* @copydetails canWriteAB
+			*/
+			constexpr bool canWriteAB(bool keyB) const { return canWriteA(keyB); }
 			
 			/**
 			* @copybrief canReadAccessBits
@@ -1548,7 +1558,7 @@ namespace STM32T::RFID
 				if (c_base >= 128)
 					b /= 5;
 				
-				if (b > 2)
+				if (b > 2 || (c_base == 0 && b == 0))
 					return false;
 				
 				if (!keyB)
@@ -1786,6 +1796,9 @@ namespace STM32T::RFID
 			}
 		}
 		
+		/// @returns The relative block number of the block in its respective sector.
+		[[gnu::pure]] constexpr uint8_t BlockNumToSectBlockNum(uint8_t block) { return block - SectorBlockNumber(BlockSectorNumber(block)); }
+		
 		/**
 		* Authenticates the sector that contains @p blockAddr.
 		* @param	key				The key used for authentication
@@ -1908,6 +1921,7 @@ namespace STM32T::RFID
 		* @param	key				The key used for authentication
 		* @param	isKeyB			If @c true, @p key is considered to be key B, otherwise key A.
 		* @attention @p buf must be at least {BlockCount() * Sector::BLOCK_SIZE} bytes long.
+		* @note The first block is read-only and won't be modified.
 		*/
 		bool CopyFromBuffer(std::span<const uint8_t> buf, key_t key, bool isKeyB)
 		{
@@ -1916,11 +1930,11 @@ namespace STM32T::RFID
 			
 			for (int8_t s = SectorCount() - 1; s >= 0; --s)
 			{
-				auto sector = AuthenticateSector(s, key, isKeyB, false);
-				if (!sector || !sector->canWriteA() || !sector->canWriteB() || !sector->canWriteAccessBits())
+				auto sector = AuthenticateSector(s, key, isKeyB, true);
+				if (!sector || !sector->canWriteAB() || !sector->canWriteAccessBits())
 					return false;
 				
-				for (uint8_t b = 0; b < sector->BlockCount(); ++b)
+				for (uint8_t b = s == 0; b < sector->BlockCount() - 1; ++b)
 					if (!sector->canWriteBlock(b))
 						return false;
 			}
@@ -1931,12 +1945,25 @@ namespace STM32T::RFID
 				if (!sector)
 					return false;
 				
-				for (uint8_t b = 0; b < sector->BlockCount(); ++b)
+				for (uint8_t b = s == 0; b < sector->BlockCount(); ++b)
 				{
 					if (!sector->Write(b,
 						std::span<const uint8_t, Sector::BLOCK_SIZE>(buf.subspan((sector->FirstBlock() + b) * Sector::BLOCK_SIZE, Sector::BLOCK_SIZE))))
 						return false;
 				}
+			}
+			
+			return true;
+			
+			
+			
+			for (size_t b = 1; b < BlockCount(); ++b)
+			{
+				auto sector = AuthenticateBlock(b, key, isKeyB, false);
+				if (!sector
+					|| !sector->Write(BlockNumToSectBlockNum(b),
+						std::span<const uint8_t, Sector::BLOCK_SIZE>(buf.subspan(b * Sector::BLOCK_SIZE, Sector::BLOCK_SIZE))))
+					return false;
 			}
 			
 			return true;

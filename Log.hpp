@@ -185,7 +185,7 @@ namespace STM32T::Log
 	template <size_t SIZE, bool DOUBLE_BUFFER>
 	struct Buffer
 	{
-		char data[DOUBLE_BUFFER][SIZE];
+		char data[DOUBLE_BUFFER + 1][SIZE];
 		size_t index = 0;
 		bool second = false;
 	};
@@ -388,10 +388,28 @@ namespace STM32T::Log
 			HAL_UART_Transmit(_g_huart, reinterpret_cast<const uint8_t *>(data.data()), data.size(), HAL_MAX_DELAY);
 	}
 	
-	// todo: Add default_output_uart_it
+	/// Flushes outputs using UART with IT. @see SetUARTHandle @ingroup predef_log_outputs
+	template <size_t SIZE = 128, bool DOUBLE_BUFFER = true>
+	inline void default_output_uart_it(strv data, bool last_chunk)
+	{
+		if (!_g_huart)
+			return;
+		
+		static Buffer<SIZE, DOUBLE_BUFFER> s_buf{};
+		
+		default_output_buffer<SIZE, DOUBLE_BUFFER>(data, last_chunk, &s_buf,
+			[](const char *buf, size_t len) { HAL_UART_Transmit_IT(_g_huart, reinterpret_cast<const uint8_t *>(buf), len); },
+			[]()
+			{
+				while (_g_huart->gState == HAL_UART_STATE_BUSY_TX)
+					;
+				
+				return true;
+			});
+	}
 	
 	/// Flushes outputs using UART with DMA. @see SetUARTHandle @ingroup predef_log_outputs
-	template <size_t SIZE = 512, bool DOUBLE_BUFFER = false>
+	template <size_t SIZE = 128, bool DOUBLE_BUFFER = true>
 	inline void default_output_uart_dma(strv data, bool last_chunk)
 	{
 		if (!_g_huart)
@@ -401,7 +419,13 @@ namespace STM32T::Log
 		
 		default_output_buffer<SIZE, DOUBLE_BUFFER>(data, last_chunk, &s_buf,
 			[](const char *buf, size_t len) { HAL_UART_Transmit_DMA(_g_huart, reinterpret_cast<const uint8_t *>(buf), len); },
-			[]() { while (HAL_DMA_GetState(_g_huart->hdmatx) == HAL_DMA_STATE_BUSY); return true; });
+			[]()
+			{
+				while (HAL_DMA_GetState(_g_huart->hdmatx) == HAL_DMA_STATE_BUSY)
+					;
+				
+				return true;
+			});
 	}
 	#endif	// HAL_UART_MODULE_ENABLED
 	
@@ -416,7 +440,7 @@ namespace STM32T::Log
 	template <uint32_t TIMEOUT = 10>
 	inline void default_output_vcp(strv data, bool last_chunk)
 	{
-		static Buffer<CDC_DATA_FS_MAX_PACKET_SIZE, false> s_buf;
+		static Buffer<CDC_DATA_FS_MAX_PACKET_SIZE, true> s_buf;
 		
 		default_output_buffer(data, last_chunk, &s_buf, [](const char *buf, size_t len)
 		{
