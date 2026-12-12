@@ -289,71 +289,72 @@ namespace STM32T::Log
 	*/
 	inline void default_output_gpio(strv data, bool last_chunk)
 	{
-		static volatile Time::cycle_t s_start = 0;	// fixme: this doesn't work
-		
 		GPIO_TypeDef *const port = _g_stdout_gpio.port;
-		const uint16_t pin = _g_stdout_gpio.pin;
+		const uint32_t pin = _g_stdout_gpio.pin, shifted = pin << 16;
 		const Time::cycle_t BIT_TIME = (STM32T_TIME_CLK) / _g_stdout_gpio.baud;
-		const uint8_t bits = _g_stdout_gpio.data_bits;
+		const uint8_t dataBits = _g_stdout_gpio.data_bits, bits = 2 + dataBits + (_g_stdout_gpio.parity != GPIOConfig::None);	// todo: handle 2 stop bits
 		
-		for (auto ch : data)
+		uint8_t states[12] = { 16 };	// Start bit
+		states[bits - 1] = 0;			// Stop bit
+		
+		Time::cycle_t start = Time::GetCycle() - BIT_TIME;
+		
+		for (size_t s = 0; s < data.size(); ++s)
 		{
-			// Start bit
-			Time::WaitAfter(s_start, BIT_TIME);
-			s_start += BIT_TIME;
-			port->BSRR = pin << 16;
+			uint8_t ch = data[s];
+			const uint8_t byte = ch & (0xFF >> (8 - dataBits));
 			
-			// Data
-			const uint8_t byte = ch & (0xFF >> (8 - bits));
-			for (uint8_t i = 0; i < bits; ++i)
+			for (uint8_t i = 1; i <= dataBits; ++i)
 			{
-				Time::WaitAfter(s_start, BIT_TIME);
-				s_start += BIT_TIME;
-				port->BSRR = pin << 16 * !(ch & 1);
+				states[i] = ch & 1_u8 ? 0 : 16;
 				ch >>= 1;
 			}
-			
-			// Parity
-			Time::WaitAfter(s_start, BIT_TIME);
-			s_start += BIT_TIME;
 			
 			switch (_g_stdout_gpio.parity)
 			{
 				case GPIOConfig::Even:
 				{
-					port->BSRR = pin << 16 * !parity(byte);
+					states[1 + dataBits] = parity(byte) ? 0 : 16;
 					break;
 				}
 				
 				case GPIOConfig::Odd:
 				{
-					port->BSRR = pin << 16 * parity(byte);
+					states[1 + dataBits] = !parity(byte) ? 0 : 16;
 					break;
 				}
 				
 				case GPIOConfig::Mark:
 				{
-					port->BSRR = pin;
+					states[1 + dataBits] = 0;
 					break;
 				}
 				
 				case GPIOConfig::Space:
 				{
-					port->BSRR = pin << 16;
+					states[1 + dataBits] = 16;
 					break;
 				}
-				
-				default:
-					goto stop;
 			}
 			
-			// Stop bit
-			Time::WaitAfter(s_start, BIT_TIME);
-			s_start += BIT_TIME;
+			// I fiddled with this too much to make the timing of each byte correct. I'm sure there's a way to reduce the dead time between bytes
+			// but every little change I make, the dumbass compiler somehow fucks up the timing (in some cases the delays get shorter).
+			// I don't even know how this is possible. There is a volatile access in the delay functions so however I restructure the loop
+			// and whatever I have between sending the bits, the timing should be the same. It definitely shouldn't get shorter.
+			// I tested this on an STM32G030 (no DWT) and 1'000'000 baud. A better loop structure might work on an MCU with DWT or a lower baud rate.
 			
-		stop:
-			port->BSRR = pin;
+			[[clang::always_inline]] Time::WaitAfter(start, BIT_TIME);
+			[[clang::always_inline]] start = Time::GetCycle();
+			
+			for (uint8_t i = 0; i < bits; ++i)
+			{
+				[[clang::always_inline]] Time::WaitAfter(start, BIT_TIME);
+				start += BIT_TIME;
+				port->BSRR = pin << states[i];
+			}
 		}
+		
+		Time::WaitAfter(start, BIT_TIME);
 	}
 	
 	#ifdef ITM
