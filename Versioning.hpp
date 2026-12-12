@@ -126,10 +126,13 @@ namespace STM32T
 		}
 		
 		constexpr bool IsAlpha() const { return PreRelease() >= Alpha0 && PreRelease() <= Alpha31; }
+		constexpr bool IsAlphaPlus() const { return PreRelease() >= Alpha0 && PreRelease() <= RC31 || IsNormal(); }
 		
 		constexpr bool IsBeta() const { return PreRelease() >= Beta0 && PreRelease() <= Beta31; }
+		constexpr bool IsBetaPlus() const { return PreRelease() >= Beta0 && PreRelease() <= RC31 || IsNormal(); }
 		
 		constexpr bool IsRC() const { return PreRelease() >= RC0 && PreRelease() <= RC31; }
+		constexpr bool IsRCPlus() const { return PreRelease() >= RC0 && PreRelease() <= RC31 || IsNormal(); }
 		
 		constexpr bool IsNormal() const { return PreRelease() == Normal; }
 		

@@ -833,7 +833,6 @@ namespace STM32T::RFID
 			
 			Write(Reg::ModWidth, 0x26);
 			//Write(Reg::RxSel, 0x81);
-			Write(Reg::RxThreshold, 0x14);
 			
 			Write(Reg::TxASK, 0x40);				// Default 0x00. Force a 100 % ASK modulation independent of the ModGsPReg register setting
 			Write(Reg::Mode, 0x3D);					// Default 0x3F. Set the preset value for the CRC coprocessor for the CalcCRC command to 0x6363 (ISO 14443-3 part 6.2.4)
@@ -1540,7 +1539,7 @@ namespace STM32T::RFID
 				if (c_base >= 128)
 					b /= 5;
 				
-				if (b > 2)
+				if (b > 2 || (c_base == 0 && b == 0))
 					return false;
 				
 				if (!keyB)
@@ -1558,7 +1557,7 @@ namespace STM32T::RFID
 				if (c_base >= 128)
 					b /= 5;
 				
-				if (b > 2 || (c_base == 0 && b == 0))
+				if (b > 2)
 					return false;
 				
 				if (!keyB)
