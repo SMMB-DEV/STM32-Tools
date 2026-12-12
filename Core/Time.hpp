@@ -201,37 +201,37 @@ namespace STM32T::Time
 	}
 	#endif	// defined(DWT)
 	
-	constexpr cycle_t msToCycles(const ms_time_t time_ms)
+	[[gnu::always_inline]] constexpr cycle_t msToCycles(const ms_time_t time_ms)
 	{
 		static_assert(std::numeric_limits<ms_time_t>::max() * uintmax_t(STM32T_TIME_CLK / 1'000) <= std::numeric_limits<cycle_t>::max());
 		return time_ms * (STM32T_TIME_CLK / 1'000);
 	}
 	
-	constexpr cycle_t usToCycles(const us_time_t time_us)
+	[[gnu::always_inline]] constexpr cycle_t usToCycles(const us_time_t time_us)
 	{
 		static_assert(std::numeric_limits<us_time_t>::max() * uintmax_t(STM32T_TIME_CLK / 1'000'000) <= std::numeric_limits<cycle_t>::max());
 		return time_us * (STM32T_TIME_CLK / 1'000'000);
 	}
 	
-	constexpr cycle_t nsToCycles(const ns_time_t time_ns)
+	[[gnu::always_inline]] constexpr cycle_t nsToCycles(const ns_time_t time_ns)
 	{
 		static_assert(std::numeric_limits<ns_time_t>::max() * uintmax_t(STM32T_TIME_CLK / 1'000'000) / 1000 <= std::numeric_limits<cycle_t>::max());
 		return time_ns * (STM32T_TIME_CLK / 1'000'000) / 1000;
 	}
 	
-	constexpr ms_cycle_t CyclesTo_ms(cycle_t cyc)
+	[[gnu::always_inline]] constexpr ms_cycle_t CyclesTo_ms(cycle_t cyc)
 	{
 		static_assert(std::numeric_limits<cycle_t>::max() / (STM32T_TIME_CLK / 1'000) <= std::numeric_limits<ms_cycle_t>::max());
 		return cyc / (STM32T_TIME_CLK / 1'000);
 	}
 	
-	constexpr us_cycle_t CyclesTo_us(cycle_t cyc)
+	[[gnu::always_inline]] constexpr us_cycle_t CyclesTo_us(cycle_t cyc)
 	{
 		static_assert(std::numeric_limits<cycle_t>::max() / (STM32T_TIME_CLK / 1'000'000) <= std::numeric_limits<us_cycle_t>::max());
 		return cyc / (STM32T_TIME_CLK / 1'000'000);
 	}
 	
-	constexpr ns_cycle_t CyclesTo_ns(cycle_t cyc)
+	[[gnu::always_inline]] constexpr ns_cycle_t CyclesTo_ns(cycle_t cyc)
 	{
 		static_assert(std::numeric_limits<cycle_t>::max() * uintmax_t(1000) / (STM32T_TIME_CLK / 1'000'000) <= std::numeric_limits<ns_cycle_t>::max());
 		return cyc * uint64_t(1000) / (STM32T_TIME_CLK / 1'000'000);

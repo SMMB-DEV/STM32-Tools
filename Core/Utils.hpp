@@ -243,11 +243,9 @@ namespace STM32T
 		* @retval True if @p val has odd parity.
 		* @copyright https://graphics.stanford.edu/~seander/bithacks.html#ParityParallel
 		*/
-		template <typename T>
+		template <typename T> requires std::is_integral_v<T>
 		constexpr bool parity(T val)
 		{
-			static_assert(std::is_integral_v<T>);
-			
 			if constexpr (sizeof(T) > sizeof(uint64_t))
 				val ^= val >> 64;
 			
@@ -262,7 +260,7 @@ namespace STM32T
 			
 			val ^= val >> 4;
 			val &= 0x0F;
-			return (0b0110'1001'1001'0110 >> val) & 1;
+			return (0b0110'1001'1001'0110u >> val) & 1u;
 		}
 		
 		/**

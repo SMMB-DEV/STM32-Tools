@@ -94,8 +94,12 @@ namespace STM32T
 			Off,	///< Permanently off
 			On,		///< Permanently on
 			Auto,	///< Turns on when touched
+			
 			PWM,	///< PWM (Breathing) mode
-			Flash	///< Flashing mode
+			Breathe = PWM,
+			
+			Flash,	///< Flashing mode
+			Blink = Flash
 		};
 		
 		enum class LEDColor : uint8_t { None, G, R, RG, B, RB, GB, RGB };
