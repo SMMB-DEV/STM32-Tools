@@ -297,7 +297,7 @@ namespace STM32T::Log
 		uint8_t states[12] = { 16 };	// Start bit
 		states[bits - 1] = 0;			// Stop bit
 		
-		Time::cycle_t start = Time::GetCycle() - BIT_TIME;
+		Time::cycle_t start = Time::GetCycle();
 		
 		for (size_t s = 0; s < data.size(); ++s)
 		{
@@ -337,15 +337,8 @@ namespace STM32T::Log
 				}
 			}
 			
-			// I fiddled with this too much to make the timing of each byte correct. I'm sure there's a way to reduce the dead time between bytes
-			// but every little change I make, the dumbass compiler somehow fucks up the timing (in some cases the delays get shorter).
-			// I don't even know how this is possible. There is a volatile access in the delay functions so however I restructure the loop
-			// and whatever I have between sending the bits, the timing should be the same. It definitely shouldn't get shorter.
-			// I tested this on an STM32G030 (no DWT) and 1'000'000 baud. A better loop structure might work on an MCU with DWT or a lower baud rate.
-			
-			[[clang::always_inline]] Time::WaitAfter(start, BIT_TIME);
-			[[clang::always_inline]] start = Time::GetCycle();
-			
+			// If the baud rate is too high or the calculations above take too long, the timing of the bits will be incorrect.
+			// Reordering the loop and/or reseting `start` before the loop can marginally increase the baud rate limit while adding a dead time between bytes.
 			for (uint8_t i = 0; i < bits; ++i)
 			{
 				[[clang::always_inline]] Time::WaitAfter(start, BIT_TIME);
@@ -466,6 +459,7 @@ namespace STM32T::Log
 	}
 	#endif	// _STM32T_LOG_OUTPUT_VCP
 	
+	/// @todo	Add the option to log message without new line character.
 	template <size_t OUTPUT_COUNT = 1>
 	class Logger
 	{
@@ -496,6 +490,11 @@ namespace STM32T::Log
 		
 		constexpr bool isEnabled() const { return level > Level::None; }
 		constexpr bool isEnabled(const Level level) const { return this->level >= level; }
+		
+		void log(const Level level, const strv text) const
+		{
+			log(level, "%.*s", text.size(), text.data());	// fixme: An empty strv doesn't flush.
+		}
 		
 		/// Does not check whether the logger is enabled.
 		void log(const Level level, const char *fmt, ...) const
@@ -834,12 +833,10 @@ namespace STM32T::Log
 				}
 			}
 			
-			const bool none = level == Level::None;
-			
 			if (const size_t rem = p - fmt)
-				dispatch_chunk({fmt, rem}, none);
+				dispatch_chunk({fmt, rem}, level == Level::None);
 			
-			if (!none)
+			if (level != Level::None)
 				dispatch_chunk("\n"sv, true);
 			
 			if (level == Level::Error && error_handler)
@@ -1028,8 +1025,8 @@ namespace STM32T::Log
 	inline namespace DefLog
 	{
 		/**
-		* Logs without any formatting or new line character by default. The specified @p level must be enabled.
-		* @tparam level If set to anything other than Level::None, enables formatting.
+		* Logs without any formatting or new line character by default. The logger and the specified @p level must be enabled.
+		* @tparam	level	If set to Level::None, forces logging regardelss of the level.
 		*/
 		template <const Level level = Level::None, const auto& logger = g_defaultLogger, class... Args>
 		[[gnu::always_inline]]
@@ -1058,21 +1055,28 @@ namespace STM32T::Log
 		void LOG(const char *fmt, Args... args) { _LOG<level, logger>(fmt, args...); }
 		
 		template <const Level level = Level::None, const auto& logger = g_defaultLogger>
-		inline void LOGA(const uint8_t *arr, size_t len, const size_t line_count = 16)
+		inline void LOGA(const uint8_t *arr, size_t len, const size_t line_count = 16, strv sep = " "sv, strv prefix = ""sv)
 		{
 			if constexpr (logger.isEnabled() && logger.isEnabled(level))
 			{
 				while (len)
 				{
-					LOG_N<level, logger>("%02X", *arr++);
-					--len;
-					
-					for (size_t i = 1; len && i < line_count; ++i, --len)
-						LOG_N<level, logger>(" %02X", *arr++);
+					for (size_t i = 0; len && i < line_count; ++i, --len)
+					{
+						logger.log(Level::None, prefix);
+						LOG_N<level, logger>("%02X", *arr++);
+						logger.log(Level::None, sep);
+					}
 					
 					LOG_N<level, logger>("\n");
 				}
 			}
+		}
+		
+		template <const Level level = Level::None, const auto& logger = g_defaultLogger, size_t N>
+		inline void LOGA(const uint8_t (&arr)[N], const size_t line_count = 16, strv sep = " "sv, strv prefix = ""sv)
+		{
+			LOGA<level, logger>(arr, N, line_count, sep, prefix);
 		}
 		
 		template <const Level level = Level::None, const auto& logger = g_defaultLogger>
@@ -1105,7 +1109,16 @@ namespace STM32T::Log
 	void ILOG(const char *fmt, Args... args) { LOG<level, g_internalLogger>(fmt, args...); }
 	
 	template <const Level level = Level::None>
-	inline void ILOGA(const uint8_t *arr, size_t len, const size_t line_count = 16) { LOGA<level, g_internalLogger>(arr, len, line_count); }
+	inline void ILOGA(const uint8_t *arr, size_t len, const size_t line_count = 16, strv sep = " "sv, strv prefix = ""sv)
+	{
+		LOGA<level, g_internalLogger>(arr, len, line_count, sep, prefix);
+	}
+	
+	template <const Level level = Level::None, size_t N>
+	inline void ILOGA(const uint8_t (&arr)[N], const size_t line_count = 16, strv sep = " "sv, strv prefix = ""sv)
+	{
+		LOGA<level, g_internalLogger>(arr, N, line_count, sep, prefix);
+	}
 	
 	template <const Level level = Level::None, const auto& logger = g_defaultLogger>
 	inline void Startup()
