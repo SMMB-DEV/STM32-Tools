@@ -14,6 +14,7 @@
 #include <memory>		// pointer_traits
 #include <bit>			// byteswap
 #include <algorithm>
+#include <tuple>
 
 
 
@@ -39,6 +40,12 @@ namespace STM32T
 		
 		template <class T>
 		constexpr bool is_int_v = !std::is_same_v<T, bool> && std::is_integral_v<T>;
+		
+		template <typename R, typename... A>
+		std::tuple<A...> params_of(R (*)(A...));
+		
+		template <auto func, std::size_t I = 0>
+		using param_t = std::tuple_element_t<I, decltype(params_of(func))>;
 		
 		/// Literal operators
 		inline namespace Literals

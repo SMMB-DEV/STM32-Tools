@@ -83,16 +83,29 @@ namespace STM32T
 		
 		/**
 		* Pulses the pin for the specified time (set/delay/reset).
-		* @tparam TIME The underlying type for representing the time.
-		* @param time The duration of the pulse.
-		* @param state The type of pulse (<b>high</b>/low)
-		* @param delay The delay function to use for @p time
+		* @tparam	TIME	The underlying type for representing the time.
+		* @param	time	The duration of the pulse.
+		* @param	state	The type of pulse (<b>high</b>/low)
+		* @param	delay	The delay function to use for @p time
 		*/
-		template<typename TIME = Time::tick_t>
+		template <typename TIME>
+		[[deprecated("Use other variant instead. Will be removed in v0.7.0.")]]
 		void Pulse(const std::type_identity_t<TIME> time, bool state = true, Time::DelayFuncPtr<TIME> delay = HAL_Delay)
 		{
 			Set(state);
 			delay(time);
+			Set(!state);
+		}
+		
+		/**
+		* @copydoc Pulse
+		* @tparam	DELAY	The delay function used
+		*/
+		template<auto DELAY = HAL_Delay, typename TIME = param_t<DELAY>>
+		void Pulse(const std::type_identity_t<TIME> time, bool state = true)
+		{
+			Set(state);
+			DELAY(time);
 			Set(!state);
 		}
 		
@@ -103,7 +116,7 @@ namespace STM32T
 			
 			if (!freq)	// just a delay
 			{
-				while (TICK() - start < dur);
+				while (TICK() - start <= dur);
 				return;
 			}
 			
@@ -114,7 +127,7 @@ namespace STM32T
 			const Time::HighResClock::duration halfPeriod(rep(per::den / 2) / freq);
 			auto tp = Time::HighResClock::now();
 			
-			while (TICK() - start < dur)
+			while (TICK() - start <= dur)
 			{
 				Toggle();		// Generally faster than Set(). Also preserves the initial state of the pin.
 				Time::HighResClock::sleep_after(tp, halfPeriod);
@@ -130,6 +143,7 @@ namespace STM32T
 		[[deprecated("Use Pulse() instead. Will be removed in v0.7.0.")]]
 		void Timed(const TIME time, Time::DelayFuncPtr<TIME> delay = HAL_Delay, bool state = true) { Pulse<TIME>(time, state, delay); }
 		
+		[[deprecated("Use XXXBuzzer::Error() instead. Will be removed in v0.7.0.")]]
 		void Error(const uint8_t n = 3, const Time::tick_t time_high = 200, const Time::tick_t time_low = 200)
 		{
 			for (uint8_t i = 1; i < n ; ++i)
@@ -523,19 +537,19 @@ namespace STM32T
 	};
 	
 	/// For passive buzzers
-	class Buzzer : public IO
+	class PassiveBuzzer : public IO
 	{
 		using base = IO;
 		
-		template<auto TICK = &HAL_GetTick, typename TIME = decltype(TICK())>
-		void Play(std::initializer_list<std::pair<TIME, uint16_t>> tunes)
-		{
-			for (auto tune : tunes)
-				Tone<TICK, TIME>(tune.first, tune.second);
-		}
-		
 	public:
 		using base::base;
+		
+		/// @param	tunes	A list of pairs of {time (ms), frequency (Hz)}
+		void Play(std::initializer_list<std::pair<uint16_t, uint16_t>> tunes)
+		{
+			for (auto tune : tunes)
+				Tone(tune.first, tune.second);
+		}
 		
 		// Outcomes
 		void Success() { Play({ {60, 2000}, {40, 0}, {100, 2700} }); }
@@ -565,5 +579,52 @@ namespace STM32T
 		void Warning() { Play({ {400, 2400}, {200, 0}, {400, 2400} }); }
 		void CriticalAlarm() { Play({ {150, 2700}, {100, 0}, {150, 2700}, {100, 0}, {150, 2700}, {600, 0} }); }
 		void LowBattery() { Play({ {60, 2000}, {500, 0}, {60, 2000} }); }
+	};
+	
+	/// For active buzzers
+	class ActiveBuzzer : public IO
+	{
+		using base = IO;
+		
+	public:
+		using base::base;
+		
+		void Play(std::initializer_list<std::pair<uint16_t, bool>> tunes)
+		{
+			for (auto tune : tunes)
+			{
+				if (tune.second)
+					Pulse(tune.first, 1);
+				else
+					HAL_Delay(tune.first);
+			}
+		}
+		
+		void KeyClick() { Play({ {20, 1} }); }
+		void Acknowledge() { Play({ {40, 1} }); }
+		void Ready() { Play({ {150, 1} }); }
+		void Shutdown() { Play({ {400, 1} }); }
+		void Failure() { Play({ {800, 1} }); }
+		
+		void Success() { Play({ {60, 1}, {60, 0}, {60, 1} }); }
+		void TaskComplete() { Play({ {60, 1}, {80, 0}, {250, 1} }); }
+		void Error() { Play({ {250, 1}, {100, 0}, {250, 1} }); }
+		void NotFound() { Play({ {250, 1}, {80, 0}, {60, 1} }); }
+		void AccessDenied() { Play({ {80, 1}, {60, 0}, {80, 1}, {60, 0}, {300, 1} }); }
+		void Duplicate() { Play({ {40, 1}, {40, 0}, {40, 1}, {40, 0}, {40, 1} }); }
+		void Timeout() { Play({ {100, 1}, {300, 0}, {100, 1}, {300, 0}, {100, 1} }); }
+		void ConfirmNeeded() { Play({ {60, 1}, {60, 0}, {60, 1}, {300, 0}, {60, 1}, {60, 0}, {60, 1} }); }
+		void Warning() { Play({ {400, 1}, {200, 0}, {400, 1} }); }
+		void CriticalAlarm() { Play({ {150, 1}, {100, 0}, {150, 1}, {100, 0}, {150, 1}, {600, 0} }); }
+		void LowBattery() { Play({ {60, 1}, {500, 0}, {60, 1} }); }
+		
+		// Shared patterns (too similar in meaning to deserve their own rhythm)
+		void InvalidInput() { Error(); }
+		void Cancel() { Acknowledge(); }
+		void Notification() { Ready(); }
+		void Busy() { Timeout(); }
+		void Startup() { TaskComplete(); }
+		void Connected() { Success(); }
+		void Disconnected() { Timeout(); }
 	};
 }
