@@ -156,16 +156,17 @@ namespace STM32T
 				Pulse(time_high);
 		}
 		
-		bool Wait(const bool desired_state, const Time::tick_t timeout) const
+		template<auto TICK = &HAL_GetTick, typename TIME = decltype(TICK())>
+		bool Wait(const bool desired_state, const TIME timeout) const
 		{
-			const auto start = HAL_GetTick();
+			const auto start = TICK();
 			while (Read() != desired_state)
 			{
 				#ifdef STM32T_IWDG_TIMEOUT
 				HAL_IWDG_Refresh(&hiwdg);
 				#endif
 				
-				if (Time::Elapsed_Tick(start, timeout))
+				if (TICK() - start >= timeout)
 					return false;
 			}
 			
@@ -266,6 +267,10 @@ namespace STM32T
 			cp_port->BSRR = c_pin << ((activeLow ^ state) ? 0 : GPIO_NUMBER);
 			return true;
 		}
+		
+		bool ReadFast() const { return cp_port->IDR & c_pin; }
+		
+		bool CheckFast() const { return cp_port->ODR & c_pin; }
 		
 		/// Ignores polarity of the pin (active low) and always sets it to logic 1.
 		[[gnu::always_inline]] void SetFast() { cp_port->BSRR = c_pin; }
@@ -555,7 +560,7 @@ namespace STM32T
 		void Success() { Play({ {60, 2000}, {40, 0}, {100, 2700} }); }
 		void TaskComplete() { Play({ {80, 2700}, {80, 0}, {250, 2700} }); }
 		void Error() { Play({ {120, 2000}, {80, 0}, {300, 2000} }); }
-		void Failure() { Play({ {600, 1600} }); }
+		void Failure() { Play({ {600, 1600} }); }						// No retry
 		void Timeout() { Play({ {100, 2400}, {100, 0}, {100, 2400}, {100, 0}, {300, 2000} }); }
 		void Duplicate() { Play({ {50, 2400}, {50, 0}, {50, 2400} }); }
 		void NotFound() { Play({ {60, 2400}, {40, 0}, {200, 2000} }); }
@@ -604,7 +609,7 @@ namespace STM32T
 		void Acknowledge() { Play({ {40, 1} }); }
 		void Ready() { Play({ {150, 1} }); }
 		void Shutdown() { Play({ {400, 1} }); }
-		void Failure() { Play({ {800, 1} }); }
+		void Failure() { Play({ {800, 1} }); }	// No retry
 		
 		void Success() { Play({ {60, 1}, {60, 0}, {60, 1} }); }
 		void TaskComplete() { Play({ {60, 1}, {80, 0}, {250, 1} }); }

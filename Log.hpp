@@ -1,6 +1,6 @@
 /**
 * @file
-* @brief Logging library with printf formatting, multiple sinks, logging levels, etc\. See STM32T::Log for more information.
+* @brief Logging library with printf formatting, multiple sinks, logging levels, etc. See STM32T::Log for more information.
 */
 
 #pragma once
@@ -290,7 +290,7 @@ namespace STM32T::Log
 	inline void default_output_gpio(strv data, bool last_chunk)
 	{
 		GPIO_TypeDef *const port = _g_stdout_gpio.port;
-		const uint32_t pin = _g_stdout_gpio.pin, shifted = pin << 16;
+		const uint32_t pin = _g_stdout_gpio.pin;
 		const Time::cycle_t BIT_TIME = (STM32T_TIME_CLK) / _g_stdout_gpio.baud;
 		const uint8_t dataBits = _g_stdout_gpio.data_bits, bits = 2 + dataBits + (_g_stdout_gpio.parity != GPIOConfig::None);	// todo: handle 2 stop bits
 		
@@ -563,24 +563,24 @@ namespace STM32T::Log
 				const bool has_field_width = strcmp(field_width, "*") == 0, has_precision = strcmp(precision, ".*") == 0;
 				
 				char var[100];
-				int n = 0;
+				int var_len = 0;
 				
 				switch (*p)
 				{
 					case 'd': case 'i':
 					{
 						if (strcmp(modifier, "l") == 0)
-							n = format<long>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<long>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else if (strcmp(modifier, "ll") == 0)
-							n = format<long long>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<long long>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else if (strcmp(modifier, "j") == 0)
-							n = format<intmax_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<intmax_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else if (strcmp(modifier, "z") == 0)
-							n = format<std::make_signed<size_t>>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<std::make_signed<size_t>>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else if (strcmp(modifier, "t") == 0)
-							n = format<ptrdiff_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<ptrdiff_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else
-							n = format<int>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<int>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						
 						break;
 					}
@@ -588,17 +588,17 @@ namespace STM32T::Log
 					case 'u': case 'x': case 'X': case 'o':
 					{
 						if (strcmp(modifier, "l") == 0)
-							n = format<unsigned long>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<unsigned long>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else if (strcmp(modifier, "ll") == 0)
-							n = format<unsigned long long>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<unsigned long long>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else if (strcmp(modifier, "j") == 0)
-							n = format<uintmax_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<uintmax_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else if (strcmp(modifier, "z") == 0)
-							n = format<size_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<size_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else if (strcmp(modifier, "t") == 0)
-							n = format<std::make_unsigned<ptrdiff_t>>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<std::make_unsigned<ptrdiff_t>>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else
-							n = format<unsigned int>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<unsigned int>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						
 						break;
 					}
@@ -606,9 +606,9 @@ namespace STM32T::Log
 					case 'f': case 'F': case 'g': case 'G': case 'e': case 'E': case 'a': case 'A':
 					{
 						if (strcmp(modifier, "L") == 0)
-							n = format<long double>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<long double>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else
-							n = format<double>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<double>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						
 						break;
 					}
@@ -616,9 +616,9 @@ namespace STM32T::Log
 					case 'c':
 					{
 						if (strcmp(modifier, "l") == 0)
-							n = format<wint_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<wint_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else
-							n = format<int>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<int>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						
 						break;
 					}
@@ -626,29 +626,27 @@ namespace STM32T::Log
 					case 's':
 					{
 						if (strcmp(modifier, "l") == 0)
-							n = format<const wchar_t *>(var, sizeof(var), spec, has_field_width, has_precision, args);
+							var_len = format<const wchar_t *>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						else
 						{
 							if (strcmp(spec, "%s") == 0 || strcmp(spec, "%.*s") == 0)
 							{
-								int precision = INT_MAX;
+								int len = -1;
 								if (has_precision)
-									precision = va_arg(args, int);
-								
-								if (precision < 0)
-									precision = INT_MAX;
+									len = va_arg(args, int);
 								
 								const char *buf = va_arg(args, const char *);
-								const size_t len = std::min(std::strlen(buf), size_t(precision));
+								if (len < 0)
+									len = std::strlen(buf);
 								
 								if (len > 0)
 								{
-									dispatch_chunk({buf, len});
+									dispatch_chunk({buf, size_t(len)});
 									written += len;
 								}
 							}
 							else
-								n = format<const char *>(var, sizeof(var), spec, has_field_width, has_precision, args);
+								var_len = format<const char *>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						}
 						
 						break;
@@ -659,7 +657,7 @@ namespace STM32T::Log
 						if (strcmp(modifier, "") != 0)
 							return;
 						
-						n = format<void *>(var, sizeof(var), spec, has_field_width, has_precision, args);
+						var_len = format<void *>(var, sizeof(var), spec, has_field_width, has_precision, args);
 						break;
 					}
 					
@@ -698,7 +696,7 @@ namespace STM32T::Log
 						break;
 					}
 					
-					case 'b': case 'B':	// custom - modifiers same as o, x, X, and u
+					case 'b': case 'B':	// Custom for binary - modifiers same as 'X'. Will be officially added in C++26.
 					{
 						int fw = 0, prec = 1;
 						
@@ -766,7 +764,7 @@ namespace STM32T::Log
 						bool found = false;
 						
 						size_t i = 0;
-						for (uintmax_t b = uintmax_t(1) << (size - 1); b && n < sizeof(var) - 1; b >>= 1, ++i)
+						for (uintmax_t b = uintmax_t(1) << (size - 1); b && var_len < sizeof(var) - 1; b >>= 1, ++i)
 						{
 							if (!found)
 							{
@@ -776,13 +774,13 @@ namespace STM32T::Log
 									
 									if (alt)
 									{
-										var[n++] = '0';
-										var[n++] = *p;
+										var[var_len++] = '0';
+										var[var_len++] = *p;
 									}
 									
-									while (prec > size && n < sizeof(var) - 1 - size)
+									while (prec > size && var_len < sizeof(var) - 1 - size)
 									{
-										var[n++] = '0';
+										var[var_len++] = '0';
 										--prec;
 									}
 								}
@@ -790,24 +788,24 @@ namespace STM32T::Log
 									continue;
 							}
 							
-							var[n++] = (val & b) ? '1' : '0';
+							var[var_len++] = (val & b) ? '1' : '0';
 						}
 						
 						if (!found && prec > 0)
-							var[n++] = '0';
+							var[var_len++] = '0';
 						
-						if (n < fw)
+						if (var_len < fw)
 						{
 							if (left)
 							{
-								while (n < fw && n < sizeof(var) - 1)
-									var[n++] = pad;
+								while (var_len < fw && var_len < sizeof(var) - 1)
+									var[var_len++] = pad;
 							}
 							else
 							{
-								const size_t len = std::min(size_t(fw) - n, sizeof(var) - 1 - n);
-								std::fill_n(var + n, len, pad);
-								dispatch_chunk({var + n, len});
+								const size_t len = std::min(size_t(fw) - var_len, sizeof(var) - 1 - var_len);
+								std::fill_n(var + var_len, len, pad);
+								dispatch_chunk({var + var_len, len});
 							}
 						}
 						
@@ -818,14 +816,14 @@ namespace STM32T::Log
 						return;
 				}
 				
-				if (n < 0)
+				if (var_len < 0)
 					return;
-				else if (n > 0)
+				else if (var_len > 0)
 				{
-					dispatch_chunk({var, std::min((size_t)n, sizeof(var) - 1)});
-					written += std::min((size_t)n, sizeof(var) - 1);
+					dispatch_chunk({var, std::min((size_t)var_len, sizeof(var) - 1)});
+					written += std::min((size_t)var_len, sizeof(var) - 1);
 					
-					if (n >= sizeof(var))
+					if (var_len >= sizeof(var))
 					{
 						dispatch_chunk("..."sv);
 						written += 3;

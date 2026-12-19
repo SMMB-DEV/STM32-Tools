@@ -2,10 +2,9 @@
 
 #pragma once
 
-#include "../Core/strv.hpp"
-#include "../IO.hpp"
-#include "../Log.hpp"
 #include "../Core/Adapters.hpp"
+#include "../IO.hpp"
+#include "../Core/strv.hpp"
 
 #include <numeric>	// std::accumulate
 #include <cassert>
@@ -26,8 +25,11 @@ namespace STM32T
 	class FPM383C
 	{
 	public:
-		static constexpr uint8_t MAX_ENROLLMENTS = 16;		///< The maximum number of images (stiches) for a single fingerprint.
-		static constexpr uint32_t DEFAULT_TIMEOUT = 200;	///< The default timeout for getting a response.
+		static constexpr uint8_t DEFAULT_ENROLLMENTS = 6, MAX_ENROLLMENTS = 16;		///< The maximum number of images (stiches) for a single fingerprint.
+		static constexpr uint32_t
+			DEFAULT_TIMEOUT		= 200,		///< The default timeout for getting a response.
+			AUTO_ENROLL_TIMEOUT	= 15'000,
+			MATCH_SYNC_TIMEOUT	= 10'000;
 		
 		enum class Status : uint8_t
 		{
@@ -40,7 +42,8 @@ namespace STM32T
 			SWError,			///< Software error (module)
 			HWError,
 			NoFinger,			///< Finger was not detected in time
-			FingerError, NoMatch, StorageFull, StorageWError, StorageRError, LowQuality,
+			FingerError, NoMatch, StorageFull, StorageWError, StorageRError,
+			LowQuality,			///< Low quality image
 			Duplicate,			///< Fingerprint already exists
 			AreaSmall,			///< Fingerprint area is small, press harder
 			MoveLarge,			///< Finger moved too much
@@ -72,6 +75,7 @@ namespace STM32T
 				
 				case Status::NoFinger:			return "NoFinger"sv;
 				
+				case Status::LowQuality:		return "LowQuality"sv;
 				case Status::Duplicate:			return "Duplicate"sv;
 				case Status::AreaSmall:			return "AreaSmall"sv;
 				case Status::MoveLarge:			return "MoveLarge"sv;
@@ -144,8 +148,8 @@ namespace STM32T
 			header[8] = cmd.subType;
 			
 			Time::WaitAfter_Tick(m_lastSend, m_sendDelay);
-			m_uart.SendAsync(HEADER, sizeof(HEADER));
-			m_uart.SendAsync(header, sizeof(header));
+			p_uart->SendAsync(HEADER, sizeof(HEADER));
+			p_uart->SendAsync(header, sizeof(header));
 			
 			uint8_t checksum = std::accumulate(header + 3, std::end(header), 0_u8);
 			
@@ -153,7 +157,7 @@ namespace STM32T
 				checksum += sender();
 			
 			checksum = ~checksum + 1;
-			m_uart.Send(&checksum, 1);
+			p_uart->Send(&checksum, 1);
 			
 			m_lastSend = HAL_GetTick();
 		}
@@ -168,7 +172,7 @@ namespace STM32T
 				if (reverse)
 					std::reverse(data, data + len);
 				
-				m_uart.SendAsync(data, len);
+				p_uart->SendAsync(data, len);
 				return std::accumulate(data, data + len, 0_u8);
 			});
 		}
@@ -189,10 +193,10 @@ namespace STM32T
 			
 			const uint32_t start = HAL_GetTick();
 			
-			m_uart.PrepareReceive();
+			p_uart->PrepareReceive();
 			
 			using US = Adapter::Status;
-			US stat = m_uart.Receive(header, sizeof(header), timeout);
+			US stat = p_uart->Receive(header, sizeof(header), timeout);
 			
 			if (stat == US::Ok)
 			{
@@ -255,13 +259,13 @@ namespace STM32T
 				
 				if (len && data)
 				{
-					stat = m_uart.Receive(data, len, timeout);
+					stat = p_uart->Receive(data, len, timeout);
 					if (stat != US::Ok)
 						return {stat, 0};
 				}
 				
 				uint8_t _c;
-				stat = m_uart.Receive(&_c, 1, Time::Remaining_Tick(start, timeout));
+				stat = p_uart->Receive(&_c, 1, Time::Remaining_Tick(start, timeout));
 				checksum += _c;
 				
 				if (stat == US::Ok && len)
@@ -339,18 +343,18 @@ namespace STM32T
 					return Command(cmd.ModifySend(1 + 2 + ids.size() * 2), [this, ids]() -> uint8_t
 					{
 						uint8_t checksum = uint8_t(ClearMode::Multi);
-						m_uart.SendAsync(&checksum, sizeof(checksum));
+						p_uart->SendAsync(&checksum, sizeof(checksum));
 						
 						uint8_t buf[2];
 						
 						unpack_be<uint16_t>(buf, ids.size());
-						m_uart.Send(buf, sizeof(buf));
+						p_uart->Send(buf, sizeof(buf));
 						checksum += buf[0] + buf[1];
 						
 						for (const auto id : ids)
 						{
 							unpack_be<uint16_t>(buf, id);
-							m_uart.Send(buf, sizeof(buf));		// Because the buffer is reused
+							p_uart->Send(buf, sizeof(buf));		// Because the buffer is reused
 							checksum += buf[0] + buf[1];
 						}
 						
@@ -372,7 +376,7 @@ namespace STM32T
 						unpack_be<uint16_t>(buf + 3, h);
 						
 						const uint8_t checksum = std::accumulate(std::begin(buf), std::end(buf), 0_u8);
-						m_uart.Send(buf, sizeof(buf));
+						p_uart->Send(buf, sizeof(buf));
 						
 						return checksum;
 					}, nullptr, false, timeout);
@@ -382,9 +386,11 @@ namespace STM32T
 			}
 		}
 		
-		Adapter::UART m_uart;
-		uint32_t m_password, m_lastSend = 0;
+		Adapter::UART *const p_uart;
+		uint32_t m_password;
 		const uint32_t m_sendDelay;
+		uint32_t m_lastSend = 0;
+		uint8_t m_maxEnrollments = DEFAULT_ENROLLMENTS;
 		
 	public:
 		class Finger
@@ -460,8 +466,8 @@ namespace STM32T
 		* @param sendDelay	The minimum time between sending commands - can be 0.
 		* @remark Call Init() before using other methods.
 		*/
-		FPM383C(const Adapter::UART& uart, uint32_t password = 0, uint32_t sendDelay = 100)
-			: m_uart(uart), m_password(password), m_sendDelay(sendDelay) {}
+		FPM383C(Adapter::UART *uart, uint32_t password = 0, uint32_t sendDelay = 100)
+			: p_uart(uart), m_password(password), m_sendDelay(sendDelay) {}
 		
 		/**
 		* @remark Call this at startup or after resetting the module.
@@ -472,7 +478,7 @@ namespace STM32T
 			using US = Adapter::Status;
 			
 			uint8_t ch;
-			const auto stat = m_uart.Receive(&ch, 1, 200);
+			const auto stat = p_uart->Receive(&ch, 1, 200);
 			if ((stat == US::Ok && ch == 0x55) || stat == US::Timeout)
 				return;
 			
@@ -496,7 +502,7 @@ namespace STM32T
 		*/
 		Status StartEnrollment(uint8_t index)
 		{
-			if (index < 1 || index > MAX_ENROLLMENTS)
+			if (index < 1 || index > m_maxEnrollments)
 				return Status::Invalid;
 			
 			return Command(Finger::Enrollment, &index);
@@ -521,20 +527,20 @@ namespace STM32T
 			return stat;
 		}
 		
-		/**
-		* @brief 5.3: Save the enrolled fingerprint
-		*/
+		/// @brief 5.3: Save the enrolled fingerprint
 		Status SaveFinger(uint16_t id) { return Command(Finger::Save, &id, true); }
 		
-		/**
-		* @brief 5.4: Get the result of fingerprint saving
-		*/
+		/// @brief 5.4: Get the result of fingerprint saving
 		Status QuerySave(uint16_t *id) { return Command(Finger::Query_Save, nullptr, false, id, true); }
 		
-		/**
-		* @brief 5.6: Update stored fingerprint (self-learning)
-		*/
+		/// @brief 5.5: Cancel Fingerprint Enrollment or Matching
+		Status Cancel() { return Simple(Finger::Cancel_Enroll_Match); }
+		
+		/// @brief 5.6: Update stored fingerprint (self-learning)
 		Status UpdateFinger(uint16_t id) { return Command(Finger::Update, &id, true); }
+		
+		/// @brief 5.7:  Query Feature Update Result
+		Status QueryUpdate() { return Simple(Finger::Query_Update); }
 		
 		/**
 		* @brief 5.8: Auto enrollment
@@ -543,12 +549,12 @@ namespace STM32T
 		* @param[inout]	id						Specifies the requested ID and returns the allocated ID.
 		* @param[out]	progress(optional)		Returns the progress of enrollment (max. 100).
 		* @note Overwrites the specified ID if it exists. 0xFFFF means an ID will be chosen automatically.
-		* @warning Blocks up to ~15s after the finger is lifted or if no finger is pressed. Needs to be canceled if it times out.
+		* @warning Blocks up to AUTO_ENROLL_TIMEOUT milliseconds after the finger is lifted or if no finger is pressed. Needs to be canceled if it times out.
 		* @todo Add checker function for each response
 		*/
 		Status AutoEnroll(bool lift, uint8_t *numPresses, uint16_t *id, uint8_t *progress = nullptr)
 		{
-			if (*numPresses < 1 || *numPresses > MAX_ENROLLMENTS)
+			if (*numPresses < 1 || *numPresses > m_maxEnrollments)
 				return Status::Invalid;
 			
 			uint8_t buf[4] = { lift, *numPresses };
@@ -561,7 +567,7 @@ namespace STM32T
 			
 			do
 			{
-				stat = Receive(Finger::Auto_Enroll, buf, false, 15'000);	// According to manual should be 10s but it responds after ~15s.
+				stat = Receive(Finger::Auto_Enroll, buf, false, AUTO_ENROLL_TIMEOUT);	// According to manual should be 10s but it responds after ~15s.
 				if (buf[0] != 0xFF)
 					*numPresses = buf[0];
 				else
@@ -580,6 +586,9 @@ namespace STM32T
 			return stat;
 		}
 		
+		/// @brief 5.9: Match fingerprint
+		Status Match() { return Simple(Finger::Match); }
+		
 		/**
 		* @brief 5.10: Query matching result
 		* @param[out]	result		Not specified in the manual.
@@ -591,12 +600,12 @@ namespace STM32T
 		/**
 		* @brief 5.11: Query matching result (synchronous)
 		* @copydetails QueryMatch
-		* @warning Blocks for up to 10s.
+		* @warning Blocks for up to MATCH_SYNC_TIMEOUT milliseconds.
 		*/
-		Status MatchSync(uint16_t *result, uint16_t *score, uint16_t *id) { return _Match(Finger::Match_Sync, result, score, id, 10'000); }
+		Status MatchSync(uint16_t *result, uint16_t *score, uint16_t *id) { return _Match(Finger::Match_Sync, result, score, id, MATCH_SYNC_TIMEOUT); }
 		
 		/**
-		* @brief 5.12: Remove a fingerprint
+		* @brief 5.12: Remove fingerprint(s)
 		* 
 		* @param mode		The mode of clearing
 		* @param ids		The ID or IDs to be deleted. Based on the @p mode:
@@ -605,7 +614,7 @@ namespace STM32T
 		* \n ClearMode::Multi:		Must have at least two ID.
 		* \n ClearMode::Range:		Must have at least two IDs. The first two will be used.
 		*/
-		Status ClearFinger(ClearMode mode, std::span<const uint16_t> ids) { return _Clear(Finger::Clear, mode, ids, DEFAULT_TIMEOUT); }
+		Status ClearFinger(ClearMode mode, std::span<const uint16_t> ids = {}) { return _Clear(Finger::Clear, mode, ids, DEFAULT_TIMEOUT); }
 		
 		/**
 		* @brief 5.14: Qurey fingerprint existence
@@ -638,15 +647,15 @@ namespace STM32T
 				const uint32_t start = HAL_GetTick();
 				
 				uint8_t *const count_buf = reinterpret_cast<uint8_t *>(count);
-				stat = m_uart.Receive(count_buf, 2, timeout);
+				stat = p_uart->Receive(count_buf, 2, timeout);
 				
 				if (stat == US::Ok)
 				{
-					stat = m_uart.Receive(info, 64, Time::Remaining_Tick(start, timeout));
+					stat = p_uart->Receive(info, 64, Time::Remaining_Tick(start, timeout));
 					if (stat == US::Ok)
 					{
 						uint8_t _c;
-						stat = m_uart.Receive(&_c, 1, Time::Remaining_Tick(start, timeout));
+						stat = p_uart->Receive(&_c, 1, Time::Remaining_Tick(start, timeout));
 						checksum += _c;
 						
 						if (stat == US::Ok)
@@ -703,11 +712,11 @@ namespace STM32T
 		}
 		
 		/**
-		* @brief 5.17: Remove a fingerprint (synchronous)
+		* @brief 5.17: Remove fingerprint(s) (synchronous)
 		* @copydetails ClearFinger
 		* @warning Blocks for up to 1s.
 		*/
-		Status ClearFingerSync(ClearMode mode, std::span<const uint16_t> ids) { return _Clear(Finger::Clear_Sync, mode, ids, 1000); }
+		Status ClearFingerSync(ClearMode mode, std::span<const uint16_t> ids = {}) { return _Clear(Finger::Clear_Sync, mode, ids, 1000); }
 		
 		/**
 		* @brief 5.19: Query enrolled fingerprint confirmation result
@@ -747,11 +756,11 @@ namespace STM32T
 			{
 				uint8_t f_buf[2];
 				unpack_be<uint16_t>(f_buf, frame);
-				m_uart.SendAsync(f_buf, 2);
+				p_uart->SendAsync(f_buf, 2);
 				
 				const uint8_t checksum = f_buf[0] + f_buf[1];
 				
-				m_uart.SendAsync(data, len);
+				p_uart->SendAsync(data, len);
 				return std::accumulate(data, data + len, checksum);
 			});
 		}
@@ -799,16 +808,16 @@ namespace STM32T
 				const uint32_t start = HAL_GetTick();
 				
 				uint8_t num_buf[2];
-				stat = m_uart.Receive(num_buf, 2, timeout);
+				stat = p_uart->Receive(num_buf, 2, timeout);
 				num = pack_be<uint16_t>(num_buf);
 				
 				if (stat == US::Ok)
 				{
-					stat = m_uart.Receive(data, 128, Time::Remaining_Tick(start, timeout));
+					stat = p_uart->Receive(data, 128, Time::Remaining_Tick(start, timeout));
 					if (stat == US::Ok)
 					{
 						uint8_t _c;
-						stat = m_uart.Receive(&_c, 1, Time::Remaining_Tick(start, timeout));
+						stat = p_uart->Receive(&_c, 1, Time::Remaining_Tick(start, timeout));
 						checksum += _c;
 						
 						if (stat == US::Ok)
@@ -836,6 +845,9 @@ namespace STM32T
 			
 			return stat;
 		}
+		
+		/// @brief 5.25: Reset module
+		Status Reset() { return Simple(System::Reset); }
 		
 		/**
 		* @brief 5.26: Get the number of saved fingerprints
@@ -870,14 +882,18 @@ namespace STM32T
 		/**
 		* @brief 5.30: Set the maximum number of enrollments
 		* 
-		* The manual specifies the maximum number of enrollments as 6 but up to MAX_ENROLLMENTS has been accepted in testing.
+		* The manual specifies the maximum number of enrollments as DEFAULT_ENROLLMENTS but up to MAX_ENROLLMENTS has been accepted in testing.
 		*/
 		Status SetEnrollments(uint8_t num)
 		{
 			if (num < 1 || num > MAX_ENROLLMENTS)
 				return Status::Invalid;
 			
-			return Command(System::Set_Enrollments, &num);
+			auto stat = Command(System::Set_Enrollments, &num);
+			if (stat == Status::Ok)
+				m_maxEnrollments = num;
+			
+			return stat;
 		}
 		
 		/**
@@ -921,7 +937,7 @@ namespace STM32T
 			const auto stat = Command(Maint::Set_Baud, &baudrate, true);
 			if (stat == Status::Ok)
 			{
-				const auto stat = m_uart.setBaud(baudrate);
+				const auto stat = p_uart->setBaud(baudrate);
 				return stat == Adapter::Status::Ok ? Status::Ok : Status::Unknown;
 			}
 			
