@@ -24,6 +24,9 @@
 /// Can be defined (as a `uint32_t` value) and is used by some modules to refresh the `IWDG` during time consuming tasks.
 #define STM32T_IWDG_TIMEOUT
 
+/// Can be defined to take into account the time it takes to get the current cycle count (for very precise timing applications).
+#define STM32T_TIME_GET_CYCLE_OFFSET	0
+
 /**
 * Define to include the [`time`](https://cppreference.com/cpp/chrono/c/time) function.
 * @note The function always returns -1 if `HAL_RTC_MODULE_ENABLED` is not defined.
@@ -53,6 +56,12 @@
 #ifdef STM32T_IWDG_TIMEOUT
 namespace STM32T { extern "C" IWDG_HandleTypeDef hiwdg; }
 #endif	// STM32T_IWDG_TIMEOUT
+
+#ifndef STM32T_TIME_GET_CYCLE_OFFSET
+#define STM32T_TIME_GET_CYCLE_OFFSET	0
+#endif	// STM32T_TIME_GET_CYCLE_OFFSET
+
+
 
 #ifdef HAL_RTC_MODULE_ENABLED
 
