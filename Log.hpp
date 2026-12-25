@@ -92,7 +92,7 @@ static_assert(0, "STM32T_SYS_WRITE is obsolete and has no effect. It will be rem
 *
 * You can use the @ref Logger class to create a "static" or "dynamic" logger.
 * Each logger has a level, a name, a timestamp formatter, and one or more outputs (sinks).
-* They also support printf-style formatting (with `"b"`/`"B"` added for binary formatting).
+* They also support printf-style formatting (with `"b"`/`"B"` added for binary formatting and `"q"`/`"Q"` for arrays).
 *
 * The output format of loggers is currently fixed:
 *
@@ -463,6 +463,8 @@ namespace STM32T::Log
 	template <size_t OUTPUT_COUNT = 1>
 	class Logger
 	{
+		static constexpr size_t MAX_VAR_LEN = 100;
+		
 	public:
 		Level level;
 		strv name;
@@ -562,7 +564,7 @@ namespace STM32T::Log
 				
 				const bool has_field_width = strcmp(field_width, "*") == 0, has_precision = strcmp(precision, ".*") == 0;
 				
-				char var[100];
+				char var[MAX_VAR_LEN];
 				int var_len = 0;
 				
 				switch (*p)
@@ -814,6 +816,71 @@ namespace STM32T::Log
 						break;
 					}
 					
+					// Custom for arrays - modifiers same as 'X'.
+					// The argument must be a pointer type.
+					// Field width specifies the number of elements in each line (default 16 - 0 for no limit). Precision specifies the number of elements.
+					// Each element will be printed as 'x'/'X'. Flags and length modifiers apply to individual elements.
+					case 'q': case 'Q':
+					{
+						int fw = 16;
+						if (has_field_width)
+							fw = va_arg(args, int);
+						else
+							strv(field_width).to_num_raw(fw);
+						
+						if (fw < 0)
+						{
+							fw *= -1;
+							if (!std::strchr(flags, '-'))
+								std::strcat(flags, "-");	// note: doesn't update {spec}
+						}
+						else if (fw == 0)
+							fw = INT_MAX;
+						
+						int prec = -1;
+						if (has_precision)
+							prec = va_arg(args, int);
+						else
+							strv(precision + 1).to_num_raw(prec);
+						
+						auto dispatch = [this, &var] <typename T> (const char *spec, int fw, int prec, const T *buf)
+						{
+							int len = prec;
+							if (len < 0)
+								for (len = 0; buf[len]; ++len);
+							
+							while (len > 0)
+							{
+								for (int n = 0; n < fw && len-- > 0; ++n, ++buf)
+								{
+									int var_len = snprintf(var, MAX_VAR_LEN, spec, sizeof(T) * 2, *buf);
+									dispatch_chunk({var, size_t(var_len)});
+									dispatch_chunk(" "sv);
+								}
+								
+								if (len > 0)
+									dispatch_chunk("\n"sv);
+							}
+						};
+						
+						char spec[std::size(flags) - 1 + std::size(modifier) - 1 + 4 + 1];
+						sprintf(spec, "%%%s.*%s%c", flags, modifier, *p == 'q' ? 'x' : 'X');
+						
+						if (strcmp(modifier, "l") == 0)
+							dispatch(spec, fw, prec, va_arg(args, unsigned long *));
+						else if (strcmp(modifier, "ll") == 0)
+							dispatch(spec, fw, prec, va_arg(args, unsigned long long *));
+						else if (strcmp(modifier, "j") == 0)
+							dispatch(spec, fw, prec, va_arg(args, uintmax_t *));
+						else if (strcmp(modifier, "z") == 0)
+							dispatch(spec, fw, prec, va_arg(args, size_t *));
+						else if (strcmp(modifier, "t") == 0)
+							dispatch(spec, fw, prec, va_arg(args, std::make_unsigned_t<ptrdiff_t> *));
+						else if (strcmp(modifier, "h") == 0)
+							dispatch(spec, fw, prec, va_arg(args, unsigned short *));
+						else if (strcmp(modifier, "hh") == 0)
+							dispatch(spec, fw, prec, va_arg(args, unsigned char *));
+						else
 					default:
 						return;
 				}
@@ -1055,6 +1122,7 @@ namespace STM32T::Log
 		void LOG(const char *fmt, Args... args) { _LOG<level, logger>(fmt, args...); }
 		
 		template <const Level level = Level::None, const auto& logger = g_defaultLogger>
+		[[deprecated("Use the normal log functions with the \"%.*hhQ\" format specifier. Will be removed in v0.7.0.")]]
 		inline void LOGA(const uint8_t *arr, size_t len, const size_t line_count = 16, strv sep = " "sv, strv prefix = ""sv)
 		{
 			if constexpr (logger.isEnabled() && logger.isEnabled(level))
@@ -1074,6 +1142,7 @@ namespace STM32T::Log
 		}
 		
 		template <const Level level = Level::None, const auto& logger = g_defaultLogger, size_t N>
+		[[deprecated("Use the normal log functions with the \"%.*hhQ\" format specifier. Will be removed in v0.7.0.")]]
 		inline void LOGA(const uint8_t (&arr)[N], const size_t line_count = 16, strv sep = " "sv, strv prefix = ""sv)
 		{
 			LOGA<level, logger>(arr, N, line_count, sep, prefix);
@@ -1107,18 +1176,6 @@ namespace STM32T::Log
 	
 	template <const Level level = Level::None, class... Args>
 	void ILOG(const char *fmt, Args... args) { LOG<level, g_internalLogger>(fmt, args...); }
-	
-	template <const Level level = Level::None>
-	inline void ILOGA(const uint8_t *arr, size_t len, const size_t line_count = 16, strv sep = " "sv, strv prefix = ""sv)
-	{
-		LOGA<level, g_internalLogger>(arr, len, line_count, sep, prefix);
-	}
-	
-	template <const Level level = Level::None, size_t N>
-	inline void ILOGA(const uint8_t (&arr)[N], const size_t line_count = 16, strv sep = " "sv, strv prefix = ""sv)
-	{
-		LOGA<level, g_internalLogger>(arr, N, line_count, sep, prefix);
-	}
 	
 	template <const Level level = Level::None, const auto& logger = g_defaultLogger>
 	inline void Startup()
