@@ -2,5 +2,6 @@
 	"cSpell.words": [
 		"strv",
 		"HKDF"
-	]
+	],
+	"python-envs.defaultEnvManager": "ms-python.python:system"
 }

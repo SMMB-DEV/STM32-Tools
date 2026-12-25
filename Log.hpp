@@ -698,6 +698,8 @@ namespace STM32T::Log
 					
 					case 'b': case 'B':	// Custom for binary - modifiers same as 'X'. Will be officially added in C++26.
 					{
+						static_warn(__cplusplus < 202611L, R"(C++26 has support for 'b'/"B")");
+						
 						int fw = 0, prec = 1;
 						
 						if (has_field_width)

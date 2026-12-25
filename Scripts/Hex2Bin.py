@@ -165,6 +165,12 @@ def main():
 		ver = Version.get_from_file(args.axf_file, args.version_name)
 		if not ver:
 			exit(1)
+
+		split = os.path.splitext(args.hex_file)
+		hex_file = split[0] + f" v{ver}" + split[1]
+		shutil.copy(args.hex_file, hex_file)
+		args.hex_file = hex_file
+		print(f' \nCreated copy of input hex file -> "{args.hex_file}"')
 		
 		split = os.path.splitext(args.bin_file)
 		args.bin_file = split[0] + f" v{ver}" + split[1]

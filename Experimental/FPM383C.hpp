@@ -603,7 +603,7 @@ namespace STM32T
 		/**
 		* @brief 5.10: Query matching result
 		* @param[out]	result		Not specified in the manual.
-		* @param[out]	score		Not specified in the manual.
+		* @param[out]	score		Not specified in the manual (seems to be [0, 9999]).
 		* @param[out]	id			The ID of the matched fingerprint
 		*/
 		Status QueryMatch(uint16_t *result, uint16_t *score, uint16_t *id) { return _Match(Finger::Query_Match, result, score, id, DEFAULT_TIMEOUT); }
