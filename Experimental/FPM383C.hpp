@@ -208,10 +208,21 @@ namespace STM32T
 					|| len > cmd.recvLen || type != cmd.type || subType != cmd.subType)
 					return Status::ResponseError;
 				
-				const auto [_s, checksum] =
-					receiver(std::accumulate(header + sizeof(HEADER) + 3, std::end(header), 0_u8), Time::Remaining_Tick(start, timeout));
-				
-				stat = _s;
+				uint8_t checksum = std::accumulate(header + sizeof(HEADER) + 3, std::end(header), 0_u8);
+				if (len == 0)	// Status only
+				{
+					uint8_t _c;
+					stat = p_uart->Receive(&_c, 1, Time::Remaining_Tick(start, timeout));
+					checksum += _c;
+				}
+				else
+				{
+					const auto [_s, _c] =
+						receiver(checksum, Time::Remaining_Tick(start, timeout));
+					
+					stat = _s;
+					checksum = _c;
+				}
 				
 				if (stat == US::Ok)
 				{
