@@ -255,11 +255,9 @@ namespace STM32T
 		/**
 		* @retval The number of characters used.
 		*/
-		template <typename N>
+		template <typename N> requires std::is_arithmetic_v<N> && std::is_same_v<std::remove_const_t<CharT>, char>
 		size_t to_num_raw(N& num, size_t from = 0, size_t count = npos) const
 		{
-			static_assert(std::is_arithmetic_v<N> && std::is_same_v<CharT, char>);
-			
 			bstrv sub = substr(from, count);
 			
 			if (!sub.empty())
@@ -275,11 +273,9 @@ namespace STM32T
 		/**
 		* @retval The number of digits of the number (not necessarily the number of characters used).
 		*/
-		template <typename N>
+		template <typename N> requires std::is_arithmetic_v<N> && std::is_same_v<std::remove_const_t<CharT>, char>
 		size_t to_num(N& num, size_t from = 0, size_t count = npos) const
 		{
-			static_assert(std::is_arithmetic_v<N> && std::is_same_v<CharT, char>);
-			
 			bstrv sub = substr(from, count).trim();
 			sub.remove_prefix('+');
 			

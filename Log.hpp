@@ -542,27 +542,53 @@ namespace STM32T::Log
 				written += p - fmt;
 				
 				const char *const start = p++;
+					
+				const strv
+					flags		= extract_conv_spec("-+ #0"sv, p),
+					flags_ex	= extract_conv_spec("^@"sv,  p),	// todo: Center-justified flag, Tertiary form flag
+					field_width	= extract_conv_spec("*0123456789"sv, p),
+					precision	= extract_conv_spec(".*0123456789"sv, p),
+					modifier	= extract_conv_spec("hlLzjt"sv, p);
 				
-				char flags[5 + 1], field_width[2 + 1], precision[3 + 1] = {}, modifier[2 + 1],		// precision must be initialized
-					spec[std::size(flags) - 1 + std::size(field_width) - 1 + std::size(precision) - 1 + std::size(modifier) - 1 + 1 + 1];
+				enum class mod : uint8_t { hh, h, none, l, ll, j, z, t, L };
 				
-				if (!extract_conv_spec("-+ #0", flags, sizeof(flags), p))
+				mod modifier_type;
+				
+				if (modifier.empty())
+					modifier_type = mod::none;
+				else if (modifier == "hh"sv)
+					modifier_type = mod::hh;
+				else if (modifier == "h"sv)
+					modifier_type = mod::h;
+				else if (modifier == "z"sv)
+					modifier_type = mod::z;
+				else if (modifier == "ll"sv)
+					modifier_type = mod::ll;
+				else if (modifier == "l"sv)
+					modifier_type = mod::l;
+				else if (modifier == "j"sv)
+					modifier_type = mod::j;
+				else if (modifier == "t"sv)
+					modifier_type = mod::t;
+				else if (modifier == "L"sv)
+					modifier_type = mod::L;
+				else
 					return;
 				
-				if (!extract_conv_spec("*0123456789", field_width, sizeof(field_width), p))
-					return;
+				char spec[16];
+				if (*p != 'q' && *p != 'Q')
+				{
+					const size_t spec_len = p + 1 - start;
+					if (spec_len >= sizeof(spec))
+						return;
+					
+					memcpy(spec, start, spec_len);
+					spec[spec_len] = '\0';
+				}
 				
-				if (!extract_conv_spec(".*0123456789", precision, sizeof(precision), p))
-					return;
-				
-				if (!extract_conv_spec("hlLzjt", modifier, sizeof(modifier), p))
-					return;
-				
-				memcpy(spec, start, p + 1 - start);
-				spec[p + 1 - start] = '\0';
 				fmt = p + 1;
 				
-				const bool has_field_width = strcmp(field_width, "*") == 0, has_precision = strcmp(precision, ".*") == 0;
+				const bool has_field_width = field_width == "*"sv, has_precision = precision == ".*"sv;
 				
 				char var[MAX_VAR_LEN];
 				int var_len = 0;
@@ -571,65 +597,70 @@ namespace STM32T::Log
 				{
 					case 'd': case 'i':
 					{
-						if (strcmp(modifier, "l") == 0)
-							var_len = format<long>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else if (strcmp(modifier, "ll") == 0)
-							var_len = format<long long>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else if (strcmp(modifier, "j") == 0)
-							var_len = format<intmax_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else if (strcmp(modifier, "z") == 0)
-							var_len = format<std::make_signed<size_t>>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else if (strcmp(modifier, "t") == 0)
-							var_len = format<ptrdiff_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else
-							var_len = format<int>(var, sizeof(var), spec, has_field_width, has_precision, args);
+						switch (modifier_type)
+						{
+							case mod::l:	var_len = format<long>(var, spec, has_field_width, has_precision, args);						break;
+							case mod::ll:	var_len = format<long long>(var, spec, has_field_width, has_precision, args);					break;
+							case mod::j:	var_len = format<intmax_t>(var, spec, has_field_width, has_precision, args);					break;
+							case mod::z:	var_len = format<std::make_signed_t<size_t>>(var, spec, has_field_width, has_precision, args);	break;
+							case mod::t:	var_len = format<ptrdiff_t>(var, spec, has_field_width, has_precision, args);					break;
+							case mod::hh:
+							case mod::h:
+							case mod::none:	var_len = format<int>(var, spec, has_field_width, has_precision, args);							break;
+							default:		return;
+						}
 						
 						break;
 					}
 					
 					case 'u': case 'x': case 'X': case 'o':
 					{
-						if (strcmp(modifier, "l") == 0)
-							var_len = format<unsigned long>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else if (strcmp(modifier, "ll") == 0)
-							var_len = format<unsigned long long>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else if (strcmp(modifier, "j") == 0)
-							var_len = format<uintmax_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else if (strcmp(modifier, "z") == 0)
-							var_len = format<size_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else if (strcmp(modifier, "t") == 0)
-							var_len = format<std::make_unsigned<ptrdiff_t>>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else
-							var_len = format<unsigned int>(var, sizeof(var), spec, has_field_width, has_precision, args);
+						switch (modifier_type)
+						{
+							case mod::l:	var_len = format<unsigned long>(var, spec, has_field_width, has_precision, args);					break;
+							case mod::ll:	var_len = format<unsigned long long>(var, spec, has_field_width, has_precision, args);				break;
+							case mod::j:	var_len = format<uintmax_t>(var, spec, has_field_width, has_precision, args);						break;
+							case mod::z:	var_len = format<size_t>(var, spec, has_field_width, has_precision, args);							break;
+							case mod::t:	var_len = format<std::make_unsigned_t<ptrdiff_t>>(var, spec, has_field_width, has_precision, args);	break;
+							case mod::hh:
+							case mod::h:
+							case mod::none:	var_len = format<unsigned int>(var, spec, has_field_width, has_precision, args);					break;
+							default:		return;
+						}
 						
 						break;
 					}
 					
 					case 'f': case 'F': case 'g': case 'G': case 'e': case 'E': case 'a': case 'A':
 					{
-						if (strcmp(modifier, "L") == 0)
-							var_len = format<long double>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else
-							var_len = format<double>(var, sizeof(var), spec, has_field_width, has_precision, args);
+						switch (modifier_type)
+						{
+							case mod::l:
+							case mod::none:	var_len = format<double>(var, spec, has_field_width, has_precision, args);		break;
+							case mod::L:	var_len = format<long double>(var, spec, has_field_width, has_precision, args);	break;
+							default:		return;
+						}
 						
 						break;
 					}
 					
 					case 'c':
 					{
-						if (strcmp(modifier, "l") == 0)
-							var_len = format<wint_t>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else
-							var_len = format<int>(var, sizeof(var), spec, has_field_width, has_precision, args);
+						switch (modifier_type)
+						{
+							case mod::l:	var_len = format<wint_t>(var, spec, has_field_width, has_precision, args);	break;
+							case mod::none:	var_len = format<int>(var, spec, has_field_width, has_precision, args);		break;
+							default:		return;
+						}
 						
 						break;
 					}
 					
 					case 's':
 					{
-						if (strcmp(modifier, "l") == 0)
-							var_len = format<const wchar_t *>(var, sizeof(var), spec, has_field_width, has_precision, args);
-						else
+						if (modifier_type == mod::l)
+							var_len = format<wchar_t *>(var, spec, has_field_width, has_precision, args);
+						else if (modifier_type == mod::none)
 						{
 							if (strcmp(spec, "%s") == 0 || strcmp(spec, "%.*s") == 0)
 							{
@@ -648,42 +679,40 @@ namespace STM32T::Log
 								}
 							}
 							else
-								var_len = format<const char *>(var, sizeof(var), spec, has_field_width, has_precision, args);
+								var_len = format<char *>(var, spec, has_field_width, has_precision, args);
 						}
+						else
+							return;
 						
 						break;
 					}
 					
 					case 'p':
 					{
-						if (strcmp(modifier, "") != 0)
+						if (modifier_type != mod::none)
 							return;
 						
-						var_len = format<void *>(var, sizeof(var), spec, has_field_width, has_precision, args);
+						var_len = format<void *>(var, spec, has_field_width, has_precision, args);
 						break;
 					}
 					
 					case 'n':
 					{
-						if (strcmp(flags, "") != 0 || strcmp(field_width, "") != 0 || strcmp(precision, "") != 0)
+						if (!flags.empty() || !field_width.empty() || !precision.empty())
 							return;
 						
-						if (strcmp(modifier, "hh") == 0)
-							*va_arg(args, signed char *) = written;
-						else if (strcmp(modifier, "h") == 0)
-							*va_arg(args, short *) = written;
-						else if (strcmp(modifier, "l") == 0)
-							*va_arg(args, long *) = written;
-						else if (strcmp(modifier, "ll") == 0)
-							*va_arg(args, long long *) = written;
-						else if (strcmp(modifier, "j") == 0)
-							*va_arg(args, intmax_t *) = written;
-						else if (strcmp(modifier, "z") == 0)
-							*va_arg(args, size_t *) = written;
-						else if (strcmp(modifier, "t") == 0)
-							*va_arg(args, ptrdiff_t *) = written;
-						else
-							*va_arg(args, int *) = written;
+						switch (modifier_type)
+						{
+							case mod::hh:	*va_arg(args, signed char *) = written;					break;
+							case mod::h:	*va_arg(args, short *) = written;						break;
+							case mod::none:	*va_arg(args, int *) = written;							break;
+							case mod::l:	*va_arg(args, long *) = written;						break;
+							case mod::ll:	*va_arg(args, long long *) = written;					break;
+							case mod::j:	*va_arg(args, intmax_t *) = written;					break;
+							case mod::z:	*va_arg(args, std::make_signed_t<size_t> *) = written;	break;
+							case mod::t:	*va_arg(args, ptrdiff_t *) = written;					break;
+							default:		return;
+						}
 						
 						break;
 					}
@@ -707,63 +736,42 @@ namespace STM32T::Log
 						if (has_field_width)
 							fw = va_arg(args, int);
 						else
-							strv(field_width).to_num(fw);
+							field_width.to_num(fw);
 						
 						if (has_precision)
 							prec = va_arg(args, int);
 						else
-							strv(precision + 1).to_num(prec);
+							precision.to_num(prec, 1);
 						
 						uintmax_t val;
 						size_t size;
 						
-						if (strcmp(modifier, "l") == 0)
+						switch (modifier_type)
 						{
-							val = va_arg(args, unsigned long);
-							size = sizeof(unsigned long);
-						}
-						else if (strcmp(modifier, "ll") == 0)
-						{
-							val = va_arg(args, unsigned long long);
-							size = sizeof(unsigned long long);
-						}
-						else if (strcmp(modifier, "j") == 0)
-						{
-							val = va_arg(args, uintmax_t);
-							size = sizeof(uintmax_t);
-						}
-						else if (strcmp(modifier, "z") == 0)
-						{
-							val = va_arg(args, size_t);
-							size = sizeof(size_t);
-						}
-						else if (strcmp(modifier, "t") == 0)
-						{
-							val = va_arg(args, ptrdiff_t);		// should be unsigned
-							size = sizeof(ptrdiff_t);
-						}
-						else
-						{
-							val = va_arg(args, unsigned int);
+							case mod::l:	val = va_arg(args, unsigned long);						size = sizeof(unsigned long);		break;
+							case mod::ll:	val = va_arg(args, unsigned long long);					size = sizeof(unsigned long long);	break;
+							case mod::j:	val = va_arg(args, uintmax_t);							size = sizeof(uintmax_t);			break;
+							case mod::z:	val = va_arg(args, size_t);								size = sizeof(size_t);				break;
+							case mod::t:	val = va_arg(args, std::make_unsigned_t<ptrdiff_t>);	size = sizeof(ptrdiff_t);			break;
 							
-							if (strcmp(modifier, "h") == 0)
+							default:
 							{
-								val = (unsigned short)(val);
-								size = sizeof(unsigned short);
+								val = va_arg(args, unsigned int);
+								
+								switch (modifier_type)
+								{
+									case mod::h:	val = (unsigned short)(val);	size = sizeof(unsigned short);	break;
+									case mod::hh:	val = (unsigned char)(val);		size = sizeof(unsigned char);	break;
+									case mod::none:									size = sizeof(unsigned int);	break;
+									default:		return;
+								}
 							}
-							else if (strcmp(modifier, "hh") == 0)
-							{
-								val = (unsigned char)(val);
-								size = sizeof(unsigned char);
-							}
-							else
-								size = sizeof(unsigned int);
 						}
 						
 						size *= 8;
 						
-						const bool alt = std::strchr(flags, '#'), left = std::strchr(flags, '-');
-						const char pad = (!std::strchr(flags, '0') || left || precision[0]) ? ' ' : '0';
+						const bool alt = flags.contains('#'), left = flags.contains('-');
+						const char pad = (!precision.empty() || left || !flags.contains('0')) ? ' ' : '0';
 						
 						bool found = false;
 						
@@ -826,14 +834,10 @@ namespace STM32T::Log
 						if (has_field_width)
 							fw = va_arg(args, int);
 						else
-							strv(field_width).to_num_raw(fw);
+							field_width.to_num_raw(fw);
 						
 						if (fw < 0)
-						{
-							fw *= -1;
-							if (!std::strchr(flags, '-'))
-								std::strcat(flags, "-");	// note: doesn't update {spec}
-						}
+							fw *= -1;		// todo: Add '-' flag
 						else if (fw == 0)
 							fw = INT_MAX;
 						
@@ -841,7 +845,7 @@ namespace STM32T::Log
 						if (has_precision)
 							prec = va_arg(args, int);
 						else
-							strv(precision + 1).to_num_raw(prec);
+							precision.to_num_raw(prec, 1);
 						
 						auto dispatch = [this, &var] <typename T> (const char *spec, int fw, int prec, const T *buf)
 						{
@@ -863,24 +867,29 @@ namespace STM32T::Log
 							}
 						};
 						
-						char spec[std::size(flags) - 1 + std::size(modifier) - 1 + 4 + 1];
-						sprintf(spec, "%%%s.*%s%c", flags, modifier, *p == 'q' ? 'x' : 'X');
+						const auto spec_len = snprintf(spec, sizeof(spec), "%%%.*s.*%.*s%c",
+							flags.size(), flags.data(), modifier.size(), modifier.data(), *p == 'q' ? 'x' : 'X');
 						
-						if (strcmp(modifier, "l") == 0)
-							dispatch(spec, fw, prec, va_arg(args, unsigned long *));
-						else if (strcmp(modifier, "ll") == 0)
-							dispatch(spec, fw, prec, va_arg(args, unsigned long long *));
-						else if (strcmp(modifier, "j") == 0)
-							dispatch(spec, fw, prec, va_arg(args, uintmax_t *));
-						else if (strcmp(modifier, "z") == 0)
-							dispatch(spec, fw, prec, va_arg(args, size_t *));
-						else if (strcmp(modifier, "t") == 0)
-							dispatch(spec, fw, prec, va_arg(args, std::make_unsigned_t<ptrdiff_t> *));
-						else if (strcmp(modifier, "h") == 0)
-							dispatch(spec, fw, prec, va_arg(args, unsigned short *));
-						else if (strcmp(modifier, "hh") == 0)
-							dispatch(spec, fw, prec, va_arg(args, unsigned char *));
-						else
+						if (spec_len >= sizeof(spec))
+							return;
+						
+						switch (modifier_type)
+						{
+							case mod::hh:	dispatch(spec, fw, prec, va_arg(args, unsigned char *));					break;
+							case mod::h:	dispatch(spec, fw, prec, va_arg(args, unsigned short *));					break;
+							case mod::none:	dispatch(spec, fw, prec, va_arg(args, unsigned int *));						break;
+							case mod::l:	dispatch(spec, fw, prec, va_arg(args, unsigned long *));					break;
+							case mod::ll:	dispatch(spec, fw, prec, va_arg(args, unsigned long long *));				break;
+							case mod::j:	dispatch(spec, fw, prec, va_arg(args, uintmax_t *));						break;
+							case mod::z:	dispatch(spec, fw, prec, va_arg(args, size_t *));							break;
+							case mod::t:	dispatch(spec, fw, prec, va_arg(args, std::make_unsigned_t<ptrdiff_t> *));	break;
+							default:		return;
+						}	
+						
+						break;
+					}
+					
+					case 'k': case 'm': case 'r': case 'v': case 'w': case 'y':
 					default:
 						return;
 				}
@@ -946,23 +955,17 @@ namespace STM32T::Log
 			dispatch_chunk("]"sv);
 		}
 		
-		static bool extract_conv_spec(const char *chars, char *spec, size_t spec_len, const char * &p)
+		static strv extract_conv_spec(const strv chars, const char * &p)
 		{
 			const char *const start = p;
-			while (strchr(chars, *p))
-			{
-				*spec++ = *p++;
-				if (p - start >= spec_len)
-					return false;
-			}
+			while (chars.contains(*p))
+				++p;
 			
-			*spec = '\0';
-			
-			return *p != '\0';
+			return {start, size_t(p - start)};
 		}
 		
-		template <typename T>
-		static int format(char *const var, const size_t var_len, const char *const spec, const bool has_field_width, const bool has_precision, va_list& args)
+		template <typename T> requires std::is_arithmetic_v<T> || std::is_pointer_v<T>
+		static int format(char *const var, const char *const spec, const bool has_field_width, const bool has_precision, va_list& args)
 		{
 			int field_width;
 			if (has_field_width)
@@ -973,13 +976,13 @@ namespace STM32T::Log
 				precision = va_arg(args, int);
 			
 			if (has_field_width && has_precision)
-				return snprintf(var, var_len, spec, field_width, precision, va_arg(args, T));
+				return snprintf(var, MAX_VAR_LEN, spec, field_width, precision, va_arg(args, T));
 			else if (has_field_width)
-				return snprintf(var, var_len, spec, field_width, va_arg(args, T));
+				return snprintf(var, MAX_VAR_LEN, spec, field_width, va_arg(args, T));
 			else if (has_precision)
-				return snprintf(var, var_len, spec, precision, va_arg(args, T));
+				return snprintf(var, MAX_VAR_LEN, spec, precision, va_arg(args, T));
 			else
-				return snprintf(var, var_len, spec, va_arg(args, T));
+				return snprintf(var, MAX_VAR_LEN, spec, va_arg(args, T));
 		}
 	};
 	
