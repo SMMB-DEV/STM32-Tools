@@ -591,8 +591,7 @@ namespace STM32T::RFID
 			Write(Reg::RxMode, 0);
 			Write(Reg::ModWidth, 0x26);
 			
-			const Status stat = PICC_REQA_or_WUPA(onlyNew ? CmdPICC::REQA : CmdPICC::WUPA, atqa);
-			return stat;
+			return PICC_REQA_or_WUPA(onlyNew ? CmdPICC::REQA : CmdPICC::WUPA, atqa);
 		}
 		
 		Status PICC_Select(uint8_t *id, uint8_t *idLen, uint8_t *sak, uint8_t validBits = 0) override
@@ -1359,13 +1358,16 @@ namespace STM32T::RFID
 				validBits = 0;
 				stat = cp_mfc->p_picc->p_pcd->Transceive({cmd, data.size() + 2u}, true, cmd, &len, false, &validBits, 0, W ? 11 : 6);	// 10.059/5.059 ms
 				
-				if constexpr (!W)
+				if constexpr (W)
+				{
+					if (stat != PCD::Status::OK || len != 1 || validBits != 4 || (cmd[0] & 0x0F) != ACK)
+						return false;
+				}
+				else
 				{
 					if (stat != PCD::Status::TIMEOUT)
-					return false;
+						return false;
 				}
-				else if (stat != PCD::Status::OK || len != 1 || validBits != 4 || (cmd[0] & 0x0F) != ACK)
-					return false;
 				
 				return true;
 			}
@@ -1539,7 +1541,7 @@ namespace STM32T::RFID
 				if (c_base >= 128)
 					b /= 5;
 				
-				if (b > 2 || (c_base == 0 && b == 0))
+				if (b > 2 || (c_base == 0 && b == 0))	// todo: Check the special case (page 0) for magic cards.
 					return false;
 				
 				if (!keyB)
@@ -1927,7 +1929,7 @@ namespace STM32T::RFID
 			if (buf.size() < BlockCount() * Sector::BLOCK_SIZE)
 				return false;
 			
-			for (int8_t s = SectorCount() - 1; s >= 0; --s)
+			for (uint8_t s = 0; s < SectorCount(); ++s)
 			{
 				auto sector = AuthenticateSector(s, key, isKeyB, true);
 				if (!sector || !sector->canWriteAB() || !sector->canWriteAccessBits())
@@ -1938,31 +1940,19 @@ namespace STM32T::RFID
 						return false;
 			}
 			
-			for (uint8_t s = 0; s < SectorCount(); ++s)
+			for (uint8_t s = SectorCount() - 1; s < SectorCount(); --s)
 			{
 				auto sector = AuthenticateSector(s, key, isKeyB, false);
 				if (!sector)
 					return false;
 				
-				for (uint8_t b = s == 0; b < sector->BlockCount(); ++b)
+				for (uint8_t b = sector->BlockCount() - 1; b < sector->BlockCount(); --b)
 				{
 					if (!sector->Write(b,
-						std::span<const uint8_t, Sector::BLOCK_SIZE>(buf.subspan((sector->FirstBlock() + b) * Sector::BLOCK_SIZE, Sector::BLOCK_SIZE))))
+						std::span<const uint8_t, Sector::BLOCK_SIZE>(buf.subspan((sector->FirstBlock() + b) * Sector::BLOCK_SIZE, Sector::BLOCK_SIZE)))
+						&& (s != 0 || b != 0))		// Attempt writing to page 0 and ignore the result.
 						return false;
 				}
-			}
-			
-			return true;
-			
-			
-			
-			for (size_t b = 1; b < BlockCount(); ++b)
-			{
-				auto sector = AuthenticateBlock(b, key, isKeyB, false);
-				if (!sector
-					|| !sector->Write(BlockNumToSectBlockNum(b),
-						std::span<const uint8_t, Sector::BLOCK_SIZE>(buf.subspan(b * Sector::BLOCK_SIZE, Sector::BLOCK_SIZE))))
-					return false;
 			}
 			
 			return true;

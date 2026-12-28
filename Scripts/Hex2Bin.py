@@ -14,8 +14,7 @@ from Crypto.Hash import SHA512
 from Crypto.Protocol.KDF import HKDF
 import crc
 import argparse
-
-import os, time, subprocess, shutil, glob
+import os, sys, time, subprocess, shutil, glob
 from gettext import gettext
 from inspect import signature
 
@@ -121,6 +120,8 @@ def check_single_file(f: str) -> str:
 	return files[0]
 
 def main():
+	print('Using Python', sys.version)
+	
 	parser = argparse.ArgumentParser(formatter_class=CustomHelpFormatter, add_help=False)
 	parser.add_argument('-h', '--help', action='help', default=argparse.SUPPRESS, help="Show this help message and exit.")
 

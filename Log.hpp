@@ -740,7 +740,7 @@ namespace STM32T::Log
 						
 						if (has_precision)
 							prec = va_arg(args, int);
-						else
+						else if (!precision.empty())
 							precision.to_num(prec, 1);
 						
 						uintmax_t val;
@@ -1107,21 +1107,27 @@ namespace STM32T::Log
 		}
 		
 		template <const auto& logger = g_defaultLogger, class... Args>
+		[[gnu::always_inline]]
 		void LOG_F(const char *fmt, Args... args) { _LOG<Level::Fatal, logger>(fmt, args...); }
 		
 		template <const auto& logger = g_defaultLogger, class... Args>
+		[[gnu::always_inline]]
 		void LOG_E(const char *fmt, Args... args) { _LOG<Level::Error, logger>(fmt, args...); }
 		
 		template <const auto& logger = g_defaultLogger, class... Args>
+		[[gnu::always_inline]]
 		void LOG_W(const char *fmt, Args... args) { _LOG<Level::Warning, logger>(fmt, args...); }
 		
 		template <const auto& logger = g_defaultLogger, class... Args>
+		[[gnu::always_inline]]
 		void LOG_I(const char *fmt, Args... args) { _LOG<Level::Info, logger>(fmt, args...); }
 		
 		template <const auto& logger = g_defaultLogger, class... Args>
+		[[gnu::always_inline]]
 		void LOG_D(const char *fmt, Args... args) { _LOG<Level::Debug, logger>(fmt, args...); }
 		
 		template <const Level level = Level::None, const auto& logger = g_defaultLogger, class... Args>
+		[[gnu::always_inline]]
 		void LOG(const char *fmt, Args... args) { _LOG<level, logger>(fmt, args...); }
 		
 		template <const Level level = Level::None, const auto& logger = g_defaultLogger>
@@ -1152,6 +1158,7 @@ namespace STM32T::Log
 		}
 		
 		template <const Level level = Level::None, const auto& logger = g_defaultLogger>
+		[[gnu::always_inline]]
 		inline void LOGSEP()
 		{
 			LOG_N<level, logger>("--------------------------------------------------------------------------------\n");
@@ -1163,21 +1170,27 @@ namespace STM32T::Log
 	inline void ILOG_N(const char *fmt, Args... args) { LOG_N<level, g_internalLogger>(fmt, args...); }
 	
 	template <class... Args>
+	[[gnu::always_inline]]
 	void ILOG_F(const char *fmt, Args... args) { LOG_F<g_internalLogger>(fmt, args...); }
 	
 	template <class... Args>
+	[[gnu::always_inline]]
 	void ILOG_E(const char *fmt, Args... args) { LOG_E<g_internalLogger>(fmt, args...); }
 	
 	template <class... Args>
+	[[gnu::always_inline]]
 	void ILOG_W(const char *fmt, Args... args) { LOG_W<g_internalLogger>(fmt, args...); }
 	
 	template <class... Args>
+	[[gnu::always_inline]]
 	void ILOG_I(const char *fmt, Args... args) { LOG_I<g_internalLogger>(fmt, args...); }
 	
 	template <class... Args>
+	[[gnu::always_inline]]
 	void ILOG_D(const char *fmt, Args... args) { LOG_D<g_internalLogger>(fmt, args...); }
 	
 	template <const Level level = Level::None, class... Args>
+	[[gnu::always_inline]]
 	void ILOG(const char *fmt, Args... args) { LOG<level, g_internalLogger>(fmt, args...); }
 	
 	template <const Level level = Level::None, const auto& logger = g_defaultLogger>

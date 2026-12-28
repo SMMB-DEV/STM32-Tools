@@ -3,8 +3,6 @@ from elftools.elf import sections
 from dataclasses import dataclass
 from enum import Enum
 
-from warnings import deprecated
-
 
 class PR(Enum):
 	ALPHA = 32
@@ -135,15 +133,15 @@ class Version:
 	@staticmethod
 	def find_in_file(axf_file: str, version_name_like: str = 'version'):
 		"""
-		:param axf_file: rhtegwef
-		:param version_name_like: ryjhtegsrfe
+		:param axf_file: 
+		:param version_name_like: 
 		"""
 		with open(axf_file, "rb") as f:
 			elf = ELFFile(f)
 			section: sections.SymbolTableSection = elf.get_section_by_name(".symtab")
 			if not section:
 				print(".symtab section not found in axf file!")
-				return None
+				return
 			
 			print("Candidate symbol names:")
 			

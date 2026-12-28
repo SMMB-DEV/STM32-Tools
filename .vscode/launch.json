@@ -14,13 +14,32 @@
 			"cwd": "${workspaceFolder}/../../MDK-ARM"
 		},
 		{
-			"name": "Hex2Bin Normal",
+			"name": "Hex2Bin",
+			"type": "debugpy",
+			"request": "launch",
+			"program": "${file}",
+			"console": "integratedTerminal",
+			"args": "-i \"Remote-Tester/Remote-Tester.hex\" --max-size 0x10000",
+			"cwd": "${workspaceFolder}/../MDK-ARM"
+		},
+		{
+			"name": "Hex2Bin Encrypt",
 			"type": "debugpy",
 			"request": "launch",
 			"program": "${file}",
 			"console": "integratedTerminal",
 			"args": "--offset 0x08020000 --max-size 0xE0000 --encrypt --key \"ABCD\"",
 			"cwd": "${workspaceFolder}/../../MDK-ARM"
+		},
+		{
+			"name": "Hex2Bin Prof",
+			"type": "debugpy",
+			"request": "launch",
+			"program": "${file}",
+			"console": "integratedTerminal",
+			"args": "-i \"Remote-Tester/Remote-Tester.hex\" --max-size 0x10000",
+			"cwd": "${workspaceFolder}/../MDK-ARM",
+			"pythonArgs": ["-OO", "-m" ,"profiling.sampling" , "run", "--flamegraph"]
 		}
 	]
 }
