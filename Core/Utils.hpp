@@ -458,6 +458,11 @@ namespace STM32T
 			constexpr T min() const { return MIN; }
 			constexpr T max() const { return MAX; }
 			
+			bool operator==(const ClampedInt &other)
+			{
+				return m_val == other.m_val;
+			}
+			
 			template <typename E>
 			bool operator==(const E val)
 			{
@@ -809,6 +814,11 @@ namespace STM32T
 				
 				if (m_val < min)
 					m_val = min;
+			}
+			
+			bool operator==(const DynClampedInt &other)
+			{
+				return m_val == other.m_val;
 			}
 			
 			template <typename E>
@@ -1632,6 +1642,24 @@ namespace STM32T
 			{
 				HAL_Delay(delay_ms);
 				if (f_try() == ok)
+					return true;
+			}
+			
+			f_fail();
+			
+			return false;
+		}
+		
+		template <class F, class F2, class R, class... Args>
+		inline bool Retry(uint8_t retry, const uint32_t delay_ms, R ok, F2&& f_fail, const std::function<R(Args...)> &f_try, Args... args)
+		{
+			if (f_try(args...) == ok)
+				return true;
+			
+			while (retry--)
+			{
+				HAL_Delay(delay_ms);
+				if (f_try(args...) == ok)
 					return true;
 			}
 			

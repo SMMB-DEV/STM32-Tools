@@ -11,12 +11,12 @@
 
 #include "../Core/Utils.hpp"
 #include "../Core/strv.hpp"
-#include "../Core/span.hpp"
 #include "../Log.hpp"
 
 #include <memory>	// unique_ptr
 #include <optional>
 #include <variant>
+#include <span>
 
 
 
@@ -396,7 +396,8 @@ namespace STM32T
 		{
 			_GET_ARGS(fmt_args);
 			
-			ErrorCode code = SingleToken<LEN>(timeout, type, cmd, args, {{"CONNECT"sv, OK}, {"NO CARRIER"sv, FAIL}}, false);
+			ErrorCode code = SingleToken<LEN>(timeout, type, cmd, args,
+				std::array<std::pair<strv, ErrorCode>, 2>({{"CONNECT"sv, OK}, {"NO CARRIER"sv, FAIL}}), false);
 			
 			if (code != OK)
 				ExitOnline();
@@ -407,7 +408,7 @@ namespace STM32T
 		ErrorCode ExitOnline(const uint32_t timeout = DEFAULT_ONLINE_TO_CMD_TIMEOUT)
 		{
 			HAL_Delay(DEFAULT_ONLINE_TO_CMD_TIMEOUT);	// Set with S12 - todo: check the last tranmisson/reception (CONNECT) time
-			return SingleToken(timeout, CommandType::Bare, strv(), CMD_MODE, {{"NO CARRIER"sv, OK}}, false);
+			return SingleToken(timeout, CommandType::Bare, strv(), CMD_MODE, std::array<std::pair<strv, ErrorCode>, 1>{{{"NO CARRIER"sv, OK}}}, false);
 		}
 		
 		template <size_t CHUNK_LEN = 600, size_t ARG_LEN = DEFAULT_ARG_LEN, size_t LEN = DEFAULT_RESPONSE_LEN>
@@ -528,7 +529,7 @@ namespace STM32T
 		
 		template <size_t LEN = DEFAULT_RESPONSE_LEN>
 		ErrorCode SingleToken(const uint32_t timeout, const CommandType type, const strv cmd, const strv args,
-			const span<const std::pair<strv, ErrorCode>> responses, const bool allowSingleEnded)
+			const std::span<const std::pair<strv, ErrorCode>> responses, const bool allowSingleEnded)
 		{
 			return Tokens2<LEN>(timeout, type, cmd, args, [&](std::vector<strv>& tokens)
 			{
@@ -546,7 +547,7 @@ namespace STM32T
 		}
 		
 		template <size_t ARG_LEN = DEFAULT_ARG_LEN, size_t LEN = DEFAULT_RESPONSE_LEN>
-		ErrorCode SingleToken(const uint32_t timeout, const CommandType type, const strv cmd, const span<const std::pair<strv, ErrorCode>> responses,
+		ErrorCode SingleToken(const uint32_t timeout, const CommandType type, const strv cmd, const std::span<const std::pair<strv, ErrorCode>> responses,
 			const bool allowSingleEnded, const char* const fmt, ...)
 		{
 			_FORMAT_ARGS();
@@ -557,14 +558,14 @@ namespace STM32T
 		ErrorCode ReceiveOK(const uint32_t timeout, const CommandType type, const strv cmd, const std::variant<const char*, const strv> fmt_args = ""sv, ...)
 		{
 			_GET_ARGS(fmt_args);
-			return SingleToken<LEN>(timeout, type, cmd, args, {{"OK"sv, OK}}, false);
+			return SingleToken<LEN>(timeout, type, cmd, args, std::array<std::pair<strv, ErrorCode>, 1>{{{"OK"sv, OK}}}, false);
 		}
 		
 		template <size_t ARG_LEN = DEFAULT_ARG_LEN>
 		ErrorCode WaitForReady(const uint32_t timeout, const CommandType type, const strv cmd, const std::variant<const char *, const strv> fmt_args = ""sv, ...)
 		{
 			_GET_ARGS(fmt_args);
-			return SingleToken(timeout, type, cmd, args, {{"> "sv, OK}}, true);
+			return SingleToken(timeout, type, cmd, args, std::array<std::pair<strv, ErrorCode>, 1>{{{"> "sv, OK}}}, true);
 		}
 		
 		template <size_t ARG_LEN = DEFAULT_ARG_LEN, size_t LEN = DEFAULT_RESPONSE_LEN>
@@ -819,7 +820,8 @@ namespace STM32T
 					LOG_D<LG>("Calling...");
 			}
 			
-			return SingleToken(timeout, CommandType::Execute, "D"sv, {{"OK"sv, OK}, {"NO CARRIER"sv, FAIL}}, false, "%.*s;", number.size(), number.data());
+			return SingleToken(timeout, CommandType::Execute, "D"sv,
+				std::array<std::pair<strv, ErrorCode>, 2>({{"OK"sv, OK}, {"NO CARRIER"sv, FAIL}}), false, "%.*s;", number.size(), number.data());
 		}
 		
 		ErrorCode FactoryReset()
@@ -941,7 +943,7 @@ namespace STM32T
 		
 		// ****************************** 3GPP TS 27.005 ******************************
 		
-		ErrorCode SMSend(strv number, const STM32T::span<const wstrv> msgs, const uint32_t timeout = 60'000)
+		ErrorCode SMSend(strv number, const std::span<const wstrv> msgs, const uint32_t timeout = 60'000)
 		{
 			using STM32T::Log::IsEnabled;
 			using STM32T::Log::LOG_D;

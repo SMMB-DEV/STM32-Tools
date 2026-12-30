@@ -2,7 +2,6 @@
 
 #include "./GSM.hpp"
 #include "../IO.hpp"
-#include "../Core/span.hpp"
 
 
 
@@ -250,7 +249,7 @@ namespace STM32T
 			}, 1, 2, "%hhu", conn_id);
 		}
 		
-		ErrorCode SocketSend(const uint8_t conn_id, span<const strv> data)
+		ErrorCode SocketSend(const uint8_t conn_id, std::span<const strv> data)
 		{
 			size_t total_len = 0;
 			for (auto chunk : data)
